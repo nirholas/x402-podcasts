@@ -157,14 +157,14 @@ const usingDefaultPayTo = !process.env.PAY_TO_ADDRESS || !process.env.SOLANA_PAY
 export function activeRails(): RailInfo[] {
   const rails: RailInfo[] = [];
   if (EVM_PAY_TO.startsWith("0x") && EVM_PAY_TO.length === 42) {
-    rails.push({ rail: "evm", network: EVM_NETWORK, payTo: EVM_PAY_TO, facilitator: EVM_FACILITATOR });
+    rails.push({ rail: "evm", network: String(EVM_NETWORK), payTo: EVM_PAY_TO, facilitator: EVM_FACILITATOR });
   } else {
     console.warn(`[x402] EVM rail disabled: PAY_TO_ADDRESS "${EVM_PAY_TO}" is not a valid address`);
   }
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(SOLANA_PAY_TO)) {
     rails.push({
       rail: "solana",
-      network: SOLANA_NETWORK,
+      network: String(SOLANA_NETWORK),
       payTo: SOLANA_PAY_TO,
       facilitator: SOLANA_FACILITATOR,
     });
