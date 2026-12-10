@@ -37,6 +37,9 @@ export function currentSource(): Source {
   return liveMode() ? "podcastindex-live" : "fixture";
 }
 
+// Podcast Index defines Authorization as SHA-1(key + secret + date). The digest
+// is a protocol field, not a choice made here, and the secret never leaves this
+// process, so a collision attack gains nothing. Requests go over HTTPS.
 function authHeaders(): Record<string, string> {
   const key = process.env.PODCAST_INDEX_KEY!;
   const secret = process.env.PODCAST_INDEX_SECRET!;
