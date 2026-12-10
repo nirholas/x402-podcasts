@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 title: "x402-podcasts"
-abstract: "Podcast search and episode intel over the Podcast Index API, per query. Pay in USDC on Base or Solana via x402."
+abstract: "x402-podcasts is a TypeScript Express service that searches the Podcast Index and resolves episodes to audio and transcript URLs, charging $0.002 per call in USDC over x402 on Base or Solana."
 license: Apache-2.0
 repository-code: "https://github.com/nirholas/x402-podcasts"
 url: "https://three.ws"

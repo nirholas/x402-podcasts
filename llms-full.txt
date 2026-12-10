@@ -1,157 +1,109 @@
 # x402-podcasts
 
-> Podcast search and episode intel over the Podcast Index API, per query. Pay in USDC on Base or Solana via x402.
+x402-podcasts is a TypeScript Express service that searches the Podcast Index for shows and returns each show's newest episode, and resolves a single episode to its audio (enclosure) and transcript URLs, charging $0.002 per call in USDC over x402 (HTTP 402) on Base or Solana. It is a demo with a keyed upstream: it serves a three-show fixture set unless you supply free Podcast Index credentials.
 
-<h1 align="center">x402-podcasts</h1>
+`GET /search?q=` returns matching shows (title, author, description, feed URL, artwork, categories, episode count, language, whether the feed has a Podcasting 2.0 value block), each with its latest episode. `GET /episode/:id` returns one episode: `enclosureUrl`, type and byte length, duration, season and episode numbers, transcripts, GUID.
 
-<p align="center">
-  <b>Search four million podcast feeds and get back a playable audio URL.</b><br>
-  $0.002 per query. USDC on Base <i>or</i> Solana. No account, no key, no subscription.
-</p>
+**Fixtures by default.** With no `PODCAST_INDEX_KEY` and `PODCAST_INDEX_SECRET` the server returns three hard-coded shows (Podcasting 2.0, Linux Unplugged, The Changelog) with one episode each, labelled `source: "fixture"` in every response and on `GET /` and `GET /health`. A query that matches none of them returns all three rather than an empty list. The three shows are real podcasts, but their episode records are samples written for the demo, and one fixture audio URL is a truncated stub, so do not treat fixture audio or transcript links as playable. With both variables set, every call goes to the live [Podcast Index API](https://podcastindex.org) and responses say `source: "podcastindex-live"`.
 
-<p align="center">
-  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
-  <a href="https://x402.org"><img alt="x402" src="https://img.shields.io/badge/protocol-x402-0052ff.svg"></a>
-  <img alt="rails" src="https://img.shields.io/badge/USDC-Base%20%2B%20Solana-2775ca.svg">
-  <a href="https://podcastindex.org"><img alt="Podcast Index" src="https://img.shields.io/badge/data-Podcast%20Index-6b46c1.svg"></a>
-  <a href="https://nirholas.github.io/x402-podcasts/"><img alt="docs" src="https://img.shields.io/badge/docs-Pages-24292f.svg"></a>
-</p>
+## Install and run
 
----
-
-## What you get
-
-| Route | Price | What lands in the 200 body |
-|---|---|---|
-| `GET /search?q=…` | **$0.002** | Matching shows: title, author, description, feed URL, artwork, categories, episode count, language, Podcasting 2.0 value block: **each with its newest episode**, including the enclosure (audio) URL and any transcript files |
-| `GET /episode/:id` | **$0.002** | The full record for one episode: audio URL, byte length, duration, episode/season numbers, artwork, transcripts, GUID, feed context |
-| `GET /` · `/health` · `/skill.md` · `/.well-known/x402` · `/openapi.json` | free | Discovery, and which data source this deployment is serving |
-
-Every paid route returns the purchased artifact **in the 200 body**. Nothing is queued.
-
-## Why the enclosure URL matters
-
-Most podcast APIs give you titles and descriptions. This one gives you `enclosureUrl`: the
-actual MP3: plus `transcripts[]`, the Podcasting 2.0 transcript files a feed publishes.
-
-That is the difference between "here are some podcasts about X" and a pipeline: search →
-audio URL → download, or better, search → transcript URL → read. An hour-long episode is a
-78 MB download and several minutes of Whisper; its `.srt` is a few hundred kilobytes and one
-HTTP GET. When `transcripts` is non-empty, take it.
-
-## Why x402 for this
-
-Podcast search is a spiky, occasional need: an agent researching a topic runs five queries
-this week and none next month. The Podcast Index generously gives out free keys, but a key
-is still an account, a secret to store, a rotation policy, and a per-deployment signup. x402
-charges a fifth of a cent at the moment of the query, from a wallet the agent already has.
-The overhead of *acquiring the right to ask* drops to zero.
-
-## Quickstart
+Needs Node `^22.20.0 || >=24.5.0`.
 
 ```bash
-git clone https://github.com/nirholas/x402-podcasts.git
-cd x402-podcasts
+git clone https://github.com/nirholas/x402-podcasts && cd x402-podcasts
 npm install
-cp .env.example .env      # already filled with working defaults
-npm run dev               # http://localhost:4028
+cp .env.example .env     # optional, every value has a default
+npm run dev              # http://localhost:4028
 ```
 
-Ask without paying and you get the dual-rail challenge:
+Without a payment header you get the `402` challenge listing both rails:
 
 ```bash
-curl -i -s 'localhost:4028/search?q=podcasting%202.0'
-# HTTP/1.1 402 Payment Required
-# { "x402Version": 1, "accepts": [ {…base-sepolia…}, {…solana…} ] }
+curl -i 'http://localhost:4028/search?q=podcasting%202.0'
 ```
 
-Pay and you get the results:
+The paid flow from a Base Sepolia wallet holding test USDC ([faucet](https://faucet.circle.com)):
 
 ```bash
-PRIVATE_KEY=0xyourTestnetKey Q="podcasting 2.0" npm run client
+PRIVATE_KEY=0x... Q="podcasting 2.0" npm run client
 ```
 
-## How x402 works here
+## Payment requirements
 
-```
-agent ──GET /search?q=linux───────────────▶ server
-      ◀──402 + accepts:[ Base USDC, Solana USDC ]──
-      (client picks a rail, signs $0.002)
-      ──GET /search?q=linux + X-PAYMENT──▶ server
-                                            ├─ facilitator: verify → settle
-                                            └─ Podcast Index: search + newest episode per show
-      ◀──200 + shows + audio URLs + X-PAYMENT-RESPONSE──
-```
+Both paid routes cost `$0.002` (2000 atomic USDC). An unpaid request gets `402` with `x402Version: 1`, scheme `exact`, `maxTimeoutSeconds: 60` and one `accepts` entry per rail. Read from `src/payments.ts`:
 
-## Dual-rail payment: Base **or** Solana
+| Rail | Network (default) | Facilitator (default) | Override |
+|---|---|---|---|
+| EVM | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
+| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet`, `SOLANA_FACILITATOR_URL` |
 
-Every 402 lists **two** payment requirements: USDC on Base (EIP-3009
-`transferWithAuthorization`) and USDC on Solana (SPL `transferChecked`). The client picks
-whichever chain it can sign on; the server settles either and returns the same artifact.
+The rails do not default alike: Base starts on testnet, Solana starts on mainnet, and only the exact value `devnet` switches it. `payTo` defaults to the x402 Suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`). The Solana fee payer is a built-in PayAI sponsor account (`SOLANA_FEE_PAYER` overrides it), so a payer needs USDC but no SOL. The paid routes are mounted after the free ones, and payment settles before the route handler runs.
 
-| | EVM rail | Solana rail |
+## API
+
+| Route | Price | What you get back |
 |---|---|---|
-| network | `base-sepolia` (default) / `base` | `solana` (default) / `solana-devnet` |
-| asset | USDC `0x036CbD…dCF7e` (sepolia) | USDC mint `EPjFWdd5…TDt1v` |
-| payTo | `0x40252CFDF8B20Ed757D61ff157719F33Ec332402` | `WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW` |
-| facilitator | `https://x402.org/facilitator` | `https://facilitator.payai.network` |
+| `GET /search?q=&max=` | $0.002 | Shows plus newest episode each, with a `receipt` |
+| `GET /episode/:id` | $0.002 | One episode with audio and transcript URLs, with a `receipt` |
+| `GET /` | free | Service card: rails, data source, fixture episode ids |
+| `GET /health` | free | `{ok, uptime, source}` |
+| `GET /skill.md`, `GET /.well-known/x402`, `GET /openapi.json` | free | Agent skill file, discovery manifest, OpenAPI spec |
 
-Those are the suite's public receive addresses and the server runs with them out of the box.
-Set `PAY_TO_ADDRESS` / `SOLANA_PAY_TO_ADDRESS` to be paid yourself. The Solana network fee is
-sponsored by the facilitator's fee payer, so a payer needs USDC only: no SOL.
+`q` is required and at most 200 characters. `max` defaults to 5 and is clamped to 1 to 20; a non-numeric `max` is a 400. `:id` must be a positive integer (the `episodeId` from a search result). Field reference: [docs/api.md](docs/api.md), [skill.md](skill.md), [openapi.json](openapi.json).
 
-## Real backend / API keys: and honest fixtures
+## Configuration
 
-The upstream is the [Podcast Index](https://podcastindex.org), the open catalogue behind
-Podcasting 2.0. Its keys are free and instant, but they *are* keys, so this repo is
-**env-gated**:
-
-| `PODCAST_INDEX_KEY` + `PODCAST_INDEX_SECRET` | behaviour | `source` field |
+| Variable | Default | Purpose |
 |---|---|---|
-| both set | every call hits the live API at request time | `"podcastindex-live"` |
-| unset | deterministic samples are served so the demo runs with zero signups | `"fixture"` |
+| `PORT` | `4028` | Listen port |
+| `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | Suite public receive addresses | Where fees are paid |
+| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`, `solana` (mainnet) | Payment networks |
+| `FACILITATOR_URL`, `SOLANA_FACILITATOR_URL`, `SOLANA_FEE_PAYER` | x402.org, PayAI, PayAI sponsor | Facilitators and fee payer |
+| `PODCAST_INDEX_KEY`, `PODCAST_INDEX_SECRET` | unset (fixtures) | Both required for live data |
+| `PUBLIC_BASE_URL` | request host | Base of the `resource` URL in the 402 |
 
-**Fixtures are labelled, not hidden.** Every paid response carries `source`, `GET /` and
-`GET /health` report the current mode, and the service card lists the fixture episode ids so
-you can exercise `/episode/:id` without keys. The fixture set is three real shows: *Podcasting 2.0*, *Linux Unplugged*, *The Changelog*: with one episode each, filtered by
-your query, so shapes and semantics are exactly what live mode returns.
+## FAQ
 
-Never present a `fixture` response as a real search result. Get free credentials at
-<https://api.podcastindex.org/signup> and the same code goes live with no other change.
+### What is x402-podcasts?
 
-## For AI agents
+A pay-per-call HTTP service for podcast lookup. An agent searches for shows on a topic, gets each show's newest episode, then resolves one episode to its audio file and any transcript files, paying $0.002 per call in USDC. The buyer needs no account and no Podcast Index key.
 
-- **[`skill.md`](skill.md)**: the agent-facing contract: endpoints, params, response
-  schemas, payment, the `source` rule, error table. Point an agent at
-  `https://your-host/skill.md` and it can use this service with no other documentation.
-- **`GET /.well-known/x402`**: machine-readable manifest of every paid resource, its price,
-  its input/output schema and both rails. This is the format
-  [x402scan.com](https://x402scan.com), the **x402 Bazaar** and
-  [agentic.market](https://agentic.market) index.
-- **MCP**: [`examples/mcp-tool.md`](examples/mcp-tool.md) exposes `search_podcasts` and
-  `get_podcast_episode` as Model Context Protocol tools, so Claude can find an episode and
-  read its transcript mid-conversation.
-- **Client**: [`examples/agent-client.ts`](examples/agent-client.ts) runs the full flow:
-  402 → pay → search → resolve an episode to audio.
+### Is the data real?
 
-## Docs
+Only with Podcast Index credentials on the server. Without them every response is a fixture, and the `source` field says so. The live upstream is the Podcast Index, an independent open catalogue; keys are free from its signup page. Never present a `fixture` response as a real search result.
 
-Full site: **<https://nirholas.github.io/x402-podcasts/>**
+### What does a search return, and how many upstream calls does it make?
 
-- [Tutorial](docs/tutorial.md): install → 402 → paid search → audio → live keys → mainnet
-- [API reference](docs/api.md): every field of every response
-- [For agents](docs/agents.md): discovery, payment, MCP, listing
+Up to `max` shows (default 5, ceiling 20), each with its newest episode. In live mode that is one `search/byterm` call plus one `episodes/byfeedid` call per show. If a per-show episode lookup fails, that show is still returned with `latestEpisode: null` and you are still charged.
 
-## Support
+### Why would I want the transcript URL?
 
-Questions, bugs, or a listing request: **nichxbt@gmail.com** or open an issue.
+Feeds that publish Podcasting 2.0 transcripts expose them in `transcripts[]` (url and type). Reading a transcript file is far smaller than downloading and transcribing the audio, so use it when it is present. Many episodes have none.
 
-Part of the [x402 Suite](https://github.com/nirholas/x402-suite).
+### Which networks do I pay on, and which are real money?
+
+USDC on Base (`base-sepolia` by default) or Solana (`solana` mainnet by default). Set `SOLANA_NETWORK=devnet` for a safe first run. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
+
+### Am I charged when a request is rejected?
+
+Yes. The unpaid `402` comes first, and a paid request settles before validation, so an empty or over-long `q`, a non-numeric `max`, a non-integer episode id (`400`), an unknown episode (`404 EPISODE_NOT_FOUND`) and any upstream failure (`502`, `504`) are charged. Probing without a payment header is free, but once you attach a payment the money moves before the check, so validate `q`, `max` and the id on the client first.
+
+### Why does Podcast Index auth use SHA-1?
+
+The Podcast Index API defines `Authorization` as SHA-1 of key, secret and a timestamp, so the client has to send it. The secret stays on the server and requests go over HTTPS.
+
+### Does it have a test suite?
+
+No. `npm run build` type-checks with `tsc`, and `npm run client` runs the paid search-then-episode flow against a local server.
+
+## More
+
+Agent-facing docs: [skill.md](skill.md), `GET /.well-known/x402` on a running server, [examples/mcp-tool.md](examples/mcp-tool.md), [examples/curl.md](examples/curl.md). Docs site: [nirholas.github.io/x402-podcasts](https://nirholas.github.io/x402-podcasts/) ([tutorial](https://nirholas.github.io/x402-podcasts/tutorial.md), [API](https://nirholas.github.io/x402-podcasts/api.md), [agents](https://nirholas.github.io/x402-podcasts/agents.md)). Part of the [x402 Suite](https://github.com/nirholas/x402-suite). Contact: nichxbt@gmail.com.
 
 ## License
 
-Apache-2.0: see [LICENSE](LICENSE). Podcast data is served by the Podcast Index under its
-own terms; this repo does not redistribute their catalogue.
+[Apache-2.0](LICENSE)
 
 ## Star History
 

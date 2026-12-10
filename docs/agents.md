@@ -94,7 +94,7 @@ with never changes what the endpoint takes or returns.
 
 You can probe a paid route safely: the paywall answers before any validation or existence
 check, so an unpaid request with a synthetic id or an empty body still returns the full
-challenge rather than a 404 or a 400. Read the price and the contract first, decide, then pay.
+challenge rather than a 404 or a 400. Read the price and the contract first, decide, then pay. Probing is free only while you send no payment: once a payment header is attached, it settles before validation, so a bad `q`, a non-integer id, an unknown episode or an upstream failure is still charged.
 
 ### Protocol version
 

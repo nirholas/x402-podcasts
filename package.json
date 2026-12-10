@@ -1,7 +1,7 @@
 {
   "name": "x402-podcasts",
   "version": "0.1.0",
-  "description": "Podcast search and episode intel over the Podcast Index API, per query",
+  "description": "x402-podcasts is a TypeScript Express service that searches the Podcast Index and resolves episodes to audio and transcript URLs, charging $0.002 per call in USDC over x402 on Base or Solana.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "nirholas <nichxbt@gmail.com>",
@@ -12,17 +12,20 @@
   "homepage": "https://nirholas.github.io/x402-podcasts/",
   "keywords": [
     "x402",
+    "http-402",
     "micropayments",
     "usdc",
     "solana",
     "base",
     "ai-agents",
     "agentic-commerce",
-    "http-402",
     "podcast",
     "podcast-index",
-    "rss",
-    "podcasting-2-0"
+    "podcast-search",
+    "podcasting-2-0",
+    "transcripts",
+    "express",
+    "typescript"
   ],
   "engines": {
     "node": "^22.20.0 || >=24.5.0"
@@ -66,5 +69,8 @@
     "uuid@<11.1.1": "^11.1.1",
     "ws@>=8.0.0 <8.23.0": "^8.23.1",
     "ws@>=7.0.0 <7.5.14": "^7.5.14"
+  },
+  "bugs": {
+    "url": "https://github.com/nirholas/x402-podcasts/issues"
   }
 }

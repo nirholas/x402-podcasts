@@ -1,54 +1,47 @@
 # AGENTS.md
 
-Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and others) working in this repository. Everything here is derived from the files actually in the tree, so trust it over guesses, and update it when the facts change.
+Operating notes for AI coding agents working in this repository. Everything here is read from the files in the tree; update it when the facts change.
 
 ## What this repository is
 
-Podcast search and episode intel over the Podcast Index API, per query. Pay in USDC on Base or Solana via x402.
+A TypeScript Express service that sells Podcast Index search and episode lookup for $0.002 per call behind an x402 paywall (USDC on Base or Solana). Without `PODCAST_INDEX_KEY` and `PODCAST_INDEX_SECRET` it serves three fixture shows labelled `source: "fixture"`.
 
-- Homepage: https://nirholas.github.io/x402-podcasts/
 - Source: https://github.com/nirholas/x402-podcasts
-- Primary language: TypeScript
-- License: Apache License 2.0 (see the LICENSE file)
+- Site: https://nirholas.github.io/x402-podcasts/ (GitHub Pages, legacy build from `/docs` on `main`)
+- License: Apache-2.0 (see `LICENSE`)
 
-## Repository layout
+## Layout
 
-- `docs/`
-- `examples/`
-- `public/`
-- `src/`
-- `README.md`
-- `LICENSE`
-- `package.json`
-
-## Setup
-
-```bash
-npm install
-```
+- `src/server.ts`: Express app: free routes (`/`, `/health`, `/skill.md`, `/.well-known/x402`, `/openapi.json`), paywall mount, `GET /search` and `GET /episode/:id` handlers, error mapping
+- `src/payments.ts`: x402 paywall: both rails, 402 body, facilitator verify and settle (settle runs before the route handler), env defaults
+- `src/podcastindex.ts`: Podcast Index client (SHA-1 header auth), response mapping, fixture shows and episodes, `source` mode
+- `src/schemas.ts`: Input and output schemas used for the discovery manifest and OpenAPI
+- `public/`: Files the app serves: index.html, openapi.json, `.well-known/x402`, favicon, og.png
+- `docs/`: GitHub Pages site (legacy build from `/docs` on `main`, `.nojekyll`): index.html, tutorial.md, api.md, agents.md, sitemap.xml, llms.txt
+- `examples/`: `agent-client.ts` (paid flow), `curl.md`, `mcp-tool.md`
+- `plugins/x402-podcasts/`: Claude Code plugin skill
+- `skill.md, openapi.json`: Agent-facing contract at the repo root
 
 ## Commands
+
+Node ^22.20.0 || >=24.5.0. Install with `npm install` (the lockfile is `package-lock.json`).
 
 | Task | Command |
 |---|---|
 | dev | `npm run dev` |
-| start | `npm start` |
 | build | `npm run build` |
+| start | `npm start` |
+| client | `npm run client` |
 
-Run the test and lint commands above before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+There is no test suite. `npm run build` type-checks with `tsc`; `npm run client` runs the paid flow against a running server (needs `PRIVATE_KEY`).
 
-## Conventions
+## Rules
 
-- TypeScript runs in strict mode; do not loosen `tsconfig.json` to make an error go away.
-- `.env` files are gitignored; never commit credentials, and read configuration from environment variables.
-- Commit messages follow Conventional Commits (`type(scope): summary`), matching the existing history.
-- Read the surrounding code before adding to it, and match its naming, file organisation and error-handling style.
-- Keep `README.md` accurate: if a change alters behaviour, commands or configuration, update the docs in the same commit.
-- Do not leave TODO comments, stub functions, placeholder data or commented-out code behind. Finish what you start or leave it out.
-- Small, focused commits with a subject line that describes the change, not the act of committing.
-
-## Where to raise things
-
-- Bugs and feature requests: https://github.com/nirholas/x402-podcasts/issues
-- Questions and ideas: https://github.com/nirholas/x402-podcasts/discussions
-- Security issues: report privately at https://github.com/nirholas/x402-podcasts/security/advisories/new, never in a public issue.
+- The paywall settles payment before the route handler runs, so 400, 404 and 502 responses on a paid request are still charged. Do not describe them as free.
+- Base defaults to `base-sepolia` but Solana defaults to mainnet (only `SOLANA_NETWORK=devnet` switches it). Do not write that both rails default to test networks.
+- Fixture mode returns every fixture show when a query matches none. Keep `source` in every response.
+- GitHub Pages serves `docs/*.md` raw (`.nojekyll`), so link them with the `.md` extension.
+- Keep `README.md`, `skill.md`, `openapi.json`, `public/.well-known/x402` and `docs/` in step with `src/` when prices, routes, fields or networks change.
+- Do not create or edit anything under `.github/workflows/`.
+- Never commit `.env`, keys or a real `SIGNING_SECRET`. Security issues go through `SECURITY.md`, never a public issue.
+- No TODO comments, stubs or placeholder data. Commit messages describe the change.

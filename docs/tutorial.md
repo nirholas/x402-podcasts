@@ -12,7 +12,7 @@ cd x402-podcasts
 npm install
 ```
 
-Node 18 or newer. Runtime dependencies: `express`, `x402`, `dotenv`.
+Node `^22.20.0 || >=24.5.0`. Runtime dependencies: `express`, `x402`, `dotenv`.
 
 ## 2. Configure (optional)
 

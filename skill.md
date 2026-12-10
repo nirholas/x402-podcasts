@@ -191,3 +191,5 @@ instant at <https://api.podcastindex.org/signup>.
 | 502 | `PODCAST_INDEX_RATE_LIMITED` | upstream rate limit — retry with backoff |
 | 502 | `PODCAST_INDEX_ERROR` | upstream returned something unexpected |
 | 504 | `PODCAST_INDEX_TIMEOUT` | upstream did not answer within 12 seconds |
+
+**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.

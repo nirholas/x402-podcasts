@@ -144,6 +144,8 @@ the upstream work — ask for what you need.
 | 502 | `PODCAST_INDEX_ERROR` | upstream returned something unexpected |
 | 504 | `PODCAST_INDEX_TIMEOUT` | upstream did not answer within 12 seconds |
 
+**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.
+
 ---
 
 ## `GET /episode/:id`
@@ -199,6 +201,8 @@ when you have an id from elsewhere.
 | 402 | — | payment required or rejected |
 | 404 | `EPISODE_NOT_FOUND` | no such episode. In fixture mode the message lists the ids that do exist |
 | 502 / 504 | `PODCAST_INDEX_*` | upstream trouble, as above |
+
+**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.
 
 ---
 

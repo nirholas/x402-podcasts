@@ -1,20 +1,19 @@
 # x402-podcasts
 
-> Podcast search and episode intel over the Podcast Index API, per query. Pay in USDC on Base or Solana via x402.
+> x402-podcasts is a TypeScript Express service that searches the Podcast Index and resolves episodes to audio and transcript URLs, charging $0.002 per call in USDC over x402 on Base or Solana.
 
 x402-podcasts is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md): install, usage and reference
-- [What you get](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#what-you-get)
-- [Why the enclosure URL matters](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#why-the-enclosure-url-matters)
-- [Why x402 for this](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#why-x402-for-this)
-- [Quickstart](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#quickstart)
-- [How x402 works here](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#how-x402-works-here)
-- [Dual-rail payment: Base or Solana](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#dual-rail-payment-base-or-solana)
-- [Real backend / API keys: and honest fixtures](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#real-backend-api-keys-and-honest-fixtures)
-- [For AI agents](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#for-ai-agents)
+- [Install and run](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#install-and-run)
+- [Payment requirements](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#payment-requirements)
+- [API](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#api)
+- [Configuration](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#configuration)
+- [FAQ](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#faq)
+- [More](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#more)
+- [License](https://github.com/nirholas/x402-podcasts/blob/HEAD/README.md#license)
 - [AGENTS.md](https://github.com/nirholas/x402-podcasts/blob/HEAD/AGENTS.md): guidance for coding agents
 - [Full text for LLMs](https://github.com/nirholas/x402-podcasts/blob/HEAD/llms-full.txt): the README inlined
 
