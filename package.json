@@ -44,9 +44,9 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.2",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.7.2",
-    "viem": "^2.21.54",
+    "viem": "^2.58.10",
     "x402-fetch": "^1.2.0"
   },
   "overrides": {
