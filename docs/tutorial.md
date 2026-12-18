@@ -29,9 +29,9 @@ SOLANA_PAY_TO_ADDRESS=WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
 ```
 
 Change both to your own addresses if you want the money. Everything else is commented out
-with sane defaults: `base-sepolia` for the EVM rail, `solana` mainnet for Solana,
-`https://x402.org/facilitator` for EVM settlement, `https://facilitator.payai.network` for
-Solana settlement, port `4028`.
+with sane defaults: Base Sepolia for the EVM rail, Solana Devnet for Solana (both test
+networks; Solana follows `NETWORK`), `https://x402.org/facilitator` settling both rails
+(`https://facilitator.payai.network` once `NETWORK=base`), port `4028`.
 
 Podcast Index credentials are optional for now — step 8 turns them on.
 
@@ -44,8 +44,9 @@ npm run dev
 ```
 x402-podcasts listening on http://localhost:4028
 Payment rails (USDC — the client picks):
-  evm     base-sepolia   → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402  via https://x402.org/facilitator
-  solana  solana         → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW  via https://facilitator.payai.network
+  evm     eip155:84532                             → 0x40252CFDF8B20Ed757D61ff157719F33Ec332402
+  solana  solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1  → WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW
+  facilitator: https://x402.org/facilitator
   note: using suite default payTo — set PAY_TO_ADDRESS / SOLANA_PAY_TO_ADDRESS to receive funds yourself
 Data source: fixtures — set PODCAST_INDEX_KEY / PODCAST_INDEX_SECRET for live data
 Paid routes:
@@ -75,26 +76,31 @@ curl -s localhost:4028/ | jq .dataSource
 curl -i -s 'localhost:4028/search?q=podcasting%202.0'
 ```
 
+The challenge is in the `PAYMENT-REQUIRED` header (base64) and, the same object, in the body:
+
 ```jsonc
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": { "url": "http://localhost:4028/search", … },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "2000",
+    { "scheme": "exact", "network": "eip155:84532", "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", … },
-    { "scheme": "exact", "network": "solana", "maxAmountRequired": "2000",
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", … }
-  ]
+  ],
+  "extensions": { "bazaar": { … } }
 }
 ```
 
-Read it as a price list. `maxAmountRequired` is in the asset's base units — USDC has six
+Read it as a price list. `amount` is in the asset's atomic units — USDC has six
 decimals, so `"2000"` is $0.002. Two entries means two ways to buy the identical result;
-your client picks, and the server has no preference.
+your client picks, and the server has no preference. Networks are CAIP-2 ids:
+`eip155:84532` is Base Sepolia, `solana:EtWT…` is Solana Devnet.
 
-Note `resource` is the path without the query string. The price does not depend on what you
+Note `resource.url` is the path without the query string. The price does not depend on what you
 search for.
 
 ## 5. Get a funded test wallet
@@ -114,10 +120,10 @@ PRIVATE_KEY=0xyourTestnetKey Q="podcasting 2.0" npm run client
 data source: fixture — Fixture mode: PODCAST_INDEX_KEY / PODCAST_INDEX_SECRET are unset…
 
 ① Unpaid request → expect a dual-rail 402
-   accepts: base-sepolia   2000 base units USDC → 0x40252CF…
-   accepts: solana         2000 base units USDC → WwwuGbqH…
+   accepts: eip155:84532                               2000 atomic units USDC → 0x40252CF…
+   accepts: solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1    2000 atomic units USDC → WwwuGbqH…
 
-② Paying from 0xYourWallet on Base Sepolia — $0.002 per call
+② Paying from 0xYourWallet — $0.002 per call
 
 ③ 200 — 1 show(s) for "podcasting 2.0" (source: fixture)
 
@@ -127,13 +133,14 @@ data source: fixture — Fixture mode: PODCAST_INDEX_KEY / PODCAST_INDEX_SECRET 
            https://op3.dev/e/mp3s.nashownotes.com/PC20-180-2026-07-31-Final.mp3
            transcript: https://mp3s.nashownotes.com/PC20-180-2026-07-31-Final.srt
 
-   X-PAYMENT-RESPONSE: { success: true, rail: 'evm', transaction: '0x…' }
+   PAYMENT-RESPONSE: { success: true, transaction: '0x…', network: 'eip155:84532', payer: '0xYourWallet' }
 ```
 
-What `wrapFetchWithPayment` did: caught the 402, picked the `base-sepolia` entry, signed an
-EIP-3009 `transferWithAuthorization` for exactly 2000 base units to `payTo`, base64'd it
-into `X-PAYMENT`, and replayed the request. The server verified and settled it through the
-facilitator before the route handler ran.
+What `wrapFetchWithPayment` (from `@x402/fetch`) did: read the `PAYMENT-REQUIRED` header,
+picked the `eip155:84532` entry, signed an EIP-3009 `transferWithAuthorization` for exactly
+2000 atomic units to `payTo`, base64'd it into `PAYMENT-SIGNATURE`, and replayed the request.
+The server verified it through the facilitator, ran the route, and settled only because the
+route answered 200. A 400, 404 or upstream error would have settled nothing.
 
 ## 7. Reading the artifact
 
@@ -180,7 +187,7 @@ deployment — clients only ever see x402.
 ## 9. One episode in full
 
 ```bash
-curl -s localhost:4028/episode/16795090960 -H "X-PAYMENT: $PAID" | jq .episode
+curl -s localhost:4028/episode/16795090960 -H "PAYMENT-SIGNATURE: $PAID" | jq .episode
 ```
 
 Use this when you have an `episodeId` from a search and want the complete record — byte
@@ -190,13 +197,12 @@ searched, you already have it; do not pay twice.
 ## 10. Going to mainnet
 
 ```bash
-# EVM rail → Base mainnet
+# Both rails → mainnet (Solana follows NETWORK)
 NETWORK=base
-FACILITATOR_URL=https://your-mainnet-facilitator.example
-
-# Solana rail → already mainnet by default
-SOLANA_NETWORK=mainnet-beta
 SOLANA_RPC_URL=https://your-rpc-provider.example
+
+# optional: the default on mainnet is https://facilitator.payai.network (free, no key)
+# FACILITATOR_URL=https://your-mainnet-facilitator.example
 
 # your own addresses, or you are donating to the suite
 PAY_TO_ADDRESS=0xYourMainnetAddress
@@ -210,8 +216,9 @@ PODCAST_INDEX_KEY=...
 PODCAST_INDEX_SECRET=...
 ```
 
-`https://x402.org/facilitator` is a testnet convenience. For real money point
-`FACILITATOR_URL` at a mainnet-capable facilitator (Coinbase CDP's, or your own) — it
+`https://x402.org/facilitator` is a testnet convenience, so with `NETWORK=base` the server
+switches to PayAI's mainnet facilitator unless `FACILITATOR_URL` names another one (Coinbase
+CDP's, or your own) — it
 verifies signatures and broadcasts settlement, so choose it as deliberately as a payment
 processor.
 

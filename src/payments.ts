@@ -1,63 +1,57 @@
-// Dual-rail x402 paywall — USDC on Base (EVM) *and* USDC on Solana (SVM).
+// Dual-rail x402 v2 paywall: USDC on Base (EVM) *and* USDC on Solana (SVM).
 //
 // Identical in shape across every repo in the x402 Suite. One middleware,
 // `paywall(routePrices)`, that:
 //
-//   1. Answers an unpaid request with `402` + an `accepts` array holding BOTH
-//      rails, so the client picks whichever wallet it has. Each entry also
-//      carries the route's `outputSchema` (input contract + response schema),
-//      so an agent that has never seen this API can decide whether the purchase
-//      is worth it and then call it correctly on the retry.
-//   2. On a retry carrying `X-PAYMENT`, detects the rail from the payload's
-//      `network`, then verifies + settles through that rail's facilitator.
-//   3. Sets `X-PAYMENT-RESPONSE` (base64 JSON settlement receipt: tx hash /
-//      signature + rail) and calls `next()` so the route handler can return the
-//      purchased artifact in the 200 body.
+//   1. Answers an unpaid request with `402` and the x402 v2 `PaymentRequired`
+//      object, in the `PAYMENT-REQUIRED` header (base64) and as the JSON body.
+//      Its `accepts` array holds BOTH rails (CAIP-2 networks), so the client
+//      picks whichever wallet it has. The route's input contract and response
+//      schema ride along as the Bazaar discovery extension
+//      (`extensions.bazaar`), so an agent that has never seen this API can
+//      decide whether the purchase is worth it and call it correctly on the
+//      retry.
+//   2. On a retry carrying `PAYMENT-SIGNATURE`, matches the payload's
+//      `accepted` requirement and verifies it with the facilitator, which
+//      settles both rails.
+//   3. Runs the route, and settles only if it answered below 400: a bad
+//      request, a missing record or an upstream outage costs the buyer
+//      nothing. The facilitator's settlement (`{ success, transaction,
+//      network, payer }`) goes back in `PAYMENT-RESPONSE`.
 //
-// Why not `paymentMiddleware` from `x402-express`? It takes a single `payTo`
-// address and therefore a single rail. We still use the official `x402` core for
-// pricing, schema validation and the facilitator client — this file only adds
-// the second rail on top.
+// The protocol layer (headers, CAIP-2 networks, asset addresses, the Solana fee
+// payer from the facilitator's `/supported` list, the Bazaar extension) lives
+// in `./x402.ts`, built on the official `@x402/*` packages.
 //
-// If a rail is misconfigured (no payTo, missing optional dependency) it is
-// omitted from `accepts` and logged, rather than crashing the server.
+// If a rail is misconfigured (no payTo) or the facilitator cannot settle it, it
+// is omitted from `accepts` and logged, rather than crashing the server.
 
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { processPriceToAtomicAmount, safeBase64Decode, safeBase64Encode } from "x402/shared";
-import type { Network, PaymentPayload, PaymentRequirements } from "x402/types";
-import { PaymentPayloadSchema } from "x402/types";
-import { useFacilitator } from "x402/verify";
+import * as x402 from "./x402.js";
 
 /** Suite default receive addresses. Override with env to get paid yourself. */
-export const DEFAULT_EVM_PAY_TO = "0x40252CFDF8B20Ed757D61ff157719F33Ec332402";
-export const DEFAULT_SOLANA_PAY_TO = "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW";
-
-/**
- * The facilitator's sponsor account: it co-signs Solana settlements as fee
- * payer so the buyer needs only USDC and no SOL for gas. A PUBLIC key, not a
- * secret, and not a payout address.
- */
-const DEFAULT_SOLANA_FEE_PAYER = "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4";
+export { DEFAULT_EVM_PAY_TO, DEFAULT_SOLANA_PAY_TO } from "./x402.js";
 
 export interface PaywallOptions {
-  /** Human name of this service, used in the 402 `description`. */
+  /** Human name of this service, used in the 402 `resource.description`. */
   service: string;
-  /** Absolute base URL used to build the `resource` field. */
+  /** Absolute base URL used to build `resource.url`. */
   baseUrl?: string;
   /** Per-route human description shown in the 402 challenge, keyed like `routePrices`. */
   descriptions?: Record<string, string>;
   /**
    * Per-route machine-readable invocation contract, keyed like `routePrices`.
-   * Published as `accepts[].outputSchema` so an agent that receives the 402 can
-   * build a valid request and validate the response without reading any docs.
-   * Generated from `openapi.json` — see `src/schemas.ts`.
+   * Published as the x402 v2 Bazaar extension (`extensions.bazaar`) so an
+   * agent that receives the 402 can build a valid request and validate the
+   * response without reading any docs. Generated from `openapi.json` — see
+   * `src/schemas.ts`.
    */
   schemas?: Record<string, RouteSchema>;
 }
 
 /**
  * How to call a paid route, in the shape x402 clients and the x402scan /
- * agentcash discovery crawlers expect at `accepts[].outputSchema.input`.
+ * agentcash discovery crawlers expect (`input` of the Bazaar extension).
  */
 export interface RouteInput {
   /** Always `"http"` for these services. */
@@ -86,13 +80,19 @@ export interface RouteSchema {
   output: Record<string, unknown>;
 }
 
-/** Settlement receipt attached to the request once payment clears. */
+/** Payment attached to the request once it is verified. */
 export interface PaymentReceipt {
   success: true;
   rail: "evm" | "solana";
+  /** CAIP-2 network id, e.g. `eip155:84532` or `solana:EtWT…`. */
   network: string;
-  /** Base tx hash or Solana transaction signature. */
+  /**
+   * Base tx hash or Solana transaction signature. `null` while the route runs:
+   * the payment settles only after the route answered below 400, so the hash
+   * is in the `PAYMENT-RESPONSE` header, not in a receipt embedded in the body.
+   */
   transaction: string | null;
+  /** Paying wallet, known from verification. */
   payer: string | null;
   /** Amount charged, in USDC atomic units (6 decimals). */
   amount: string;
@@ -101,13 +101,14 @@ export interface PaymentReceipt {
   resource: string;
 }
 
-/** Read the settlement receipt for the current request inside a paid handler. */
+/** Read the payment for the current request inside a paid handler. */
 export function paymentReceipt(res: Response): PaymentReceipt | null {
   return (res.locals?.x402 as PaymentReceipt | undefined) ?? null;
 }
 
 export interface RailInfo {
   rail: "evm" | "solana";
+  /** CAIP-2 network id. */
   network: string;
   payTo: string;
   facilitator: string;
@@ -139,45 +140,21 @@ export function routeMatches(pattern: string, method: string, path: string): boo
   return want.length === got.length;
 }
 
-const EVM_NETWORK = (process.env.NETWORK === "base" ? "base" : "base-sepolia") as Network;
-const EVM_PAY_TO = process.env.PAY_TO_ADDRESS ?? DEFAULT_EVM_PAY_TO;
-const EVM_FACILITATOR = process.env.FACILITATOR_URL ?? "https://x402.org/facilitator";
-
-const SOLANA_DEVNET = process.env.SOLANA_NETWORK === "devnet";
-const SOLANA_NETWORK = (SOLANA_DEVNET ? "solana-devnet" : "solana") as Network;
-const SOLANA_PAY_TO = process.env.SOLANA_PAY_TO_ADDRESS ?? DEFAULT_SOLANA_PAY_TO;
-const SOLANA_FEE_PAYER = process.env.SOLANA_FEE_PAYER ?? DEFAULT_SOLANA_FEE_PAYER;
-// The reference x402.org facilitator only settles base-sepolia, so the Solana
-// rail defaults to PayAI's public facilitator (no API key required).
-const SOLANA_FACILITATOR = process.env.SOLANA_FACILITATOR_URL ?? "https://facilitator.payai.network";
-
-const usingDefaultPayTo = !process.env.PAY_TO_ADDRESS || !process.env.SOLANA_PAY_TO_ADDRESS;
-
-/** Which rails this process will advertise. Used for the startup banner. */
+/**
+ * Which rails this process advertises: configured, and (once the facilitator
+ * answered) supported by it. Used for the startup banner and the service card.
+ */
 export function activeRails(): RailInfo[] {
-  const rails: RailInfo[] = [];
-  if (EVM_PAY_TO.startsWith("0x") && EVM_PAY_TO.length === 42) {
-    rails.push({ rail: "evm", network: String(EVM_NETWORK), payTo: EVM_PAY_TO, facilitator: EVM_FACILITATOR });
-  } else {
-    console.warn(`[x402] EVM rail disabled: PAY_TO_ADDRESS "${EVM_PAY_TO}" is not a valid address`);
-  }
-  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(SOLANA_PAY_TO)) {
-    rails.push({
-      rail: "solana",
-      network: String(SOLANA_NETWORK),
-      payTo: SOLANA_PAY_TO,
-      facilitator: SOLANA_FACILITATOR,
-    });
-  } else {
-    console.warn(
-      `[x402] Solana rail disabled: SOLANA_PAY_TO_ADDRESS "${SOLANA_PAY_TO}" is not a valid base58 address`,
-    );
-  }
-  return rails;
+  return x402.rails().map((r) => ({
+    rail: r.rail,
+    network: r.network,
+    payTo: r.payTo,
+    facilitator: x402.facilitatorUrl(),
+  }));
 }
 
 export function usingSuiteDefaultPayTo(): boolean {
-  return usingDefaultPayTo;
+  return x402.usingDefaultPayTo();
 }
 
 function resourceUrl(req: Request, baseUrl?: string): string {
@@ -187,88 +164,21 @@ function resourceUrl(req: Request, baseUrl?: string): string {
 }
 
 /**
- * Build the `accepts` array: one canonical x402 `PaymentRequirements` per rail.
- * Amounts are USDC atomic units (6 decimals) — `$0.002` → `"2000"`.
+ * Route schema → Bazaar extension. The generated schemas flag required
+ * parameters with `"x-required": true`; the extension wants a `required` list.
  */
-function buildAccepts(
-  price: string,
-  resource: string,
-  description: string,
-  schema: RouteSchema | undefined,
-): PaymentRequirements[] {
-  const accepts: PaymentRequirements[] = [];
-  // Same contract on every rail — which wallet the buyer uses cannot change
-  // what the endpoint takes or returns.
-  const outputSchema = schema as Record<string, unknown> | undefined;
-
-  for (const rail of activeRails()) {
-    if (rail.rail === "evm") {
-      const priced = processPriceToAtomicAmount(price, EVM_NETWORK);
-      if ("error" in priced) {
-        console.warn(`[x402] EVM rail skipped for ${resource}: ${priced.error}`);
-        continue;
-      }
-      accepts.push({
-        scheme: "exact",
-        network: EVM_NETWORK,
-        maxAmountRequired: priced.maxAmountRequired,
-        resource: resource as `${string}://${string}`,
-        description,
-        mimeType: "application/json",
-        payTo: rail.payTo,
-        maxTimeoutSeconds: 60,
-        asset: priced.asset.address,
-        outputSchema,
-        // EIP-3009 domain the wallet needs to build the typed-data signature.
-        extra: "eip712" in priced.asset ? priced.asset.eip712 : undefined,
-      });
-    } else {
-      // Solana: USDC SPL transfer. `extra.feePayer` is the facilitator sponsor
-      // that pays the SOL network fee, so the buyer needs only USDC.
-      const priced = processPriceToAtomicAmount(price, SOLANA_NETWORK);
-      if ("error" in priced) {
-        console.warn(`[x402] Solana rail skipped for ${resource}: ${priced.error}`);
-        continue;
-      }
-      accepts.push({
-        scheme: "exact",
-        network: SOLANA_NETWORK,
-        maxAmountRequired: priced.maxAmountRequired,
-        resource: resource as `${string}://${string}`,
-        description,
-        mimeType: "application/json",
-        payTo: rail.payTo,
-        maxTimeoutSeconds: 60,
-        asset: priced.asset.address,
-        outputSchema,
-        extra: {
-          name: "USD Coin",
-          decimals: priced.asset.decimals,
-          feePayer: SOLANA_FEE_PAYER,
-          // `amount` mirrors `maxAmountRequired` for x402 v2 / Solana clients
-          // (e.g. @three-ws/x402-payment-modal) that read the v2 field name.
-          amount: priced.maxAmountRequired,
-        },
-      });
-    }
-  }
-
-  return accepts;
-}
-
-function facilitatorFor(network: string): string {
-  return network.startsWith("solana") ? SOLANA_FACILITATOR : EVM_FACILITATOR;
-}
-
-function challenge(res: Response, accepts: PaymentRequirements[], error?: string): void {
-  res
-    .status(402)
-    .type("application/json")
-    .json({
-      x402Version: 1,
-      error: error ?? "X-PAYMENT header is required",
-      accepts,
-    });
+function discoveryExtension(schema: RouteSchema | undefined): Record<string, unknown> | undefined {
+  if (!schema) return undefined;
+  const requiredOf = (fields?: Record<string, unknown>) =>
+    Object.entries(fields ?? {})
+      .filter(([, v]) => (v as Record<string, unknown> | null)?.["x-required"] === true)
+      .map(([k]) => k);
+  const input: Record<string, unknown> = { ...schema.input };
+  const q = requiredOf(schema.input.queryParams);
+  const b = requiredOf(schema.input.bodyFields);
+  if (q.length) input.queryParamsRequired = q;
+  if (b.length) input.bodyFieldsRequired = b;
+  return x402.bazaarExtension({ input, output: schema.output });
 }
 
 /**
@@ -278,8 +188,12 @@ function challenge(res: Response, accepts: PaymentRequirements[], error?: string
  */
 export function paywall(routePrices: RoutePrices, opts: PaywallOptions): RequestHandler {
   const descriptions: Record<string, string> = {};
+  const extensions: Record<string, Record<string, unknown> | undefined> = {};
   for (const key of Object.keys(routePrices)) {
     descriptions[key] = opts.descriptions?.[key] ?? `${opts.service} — ${key}`;
+    // Same contract on every rail — which wallet the buyer uses cannot change
+    // what the endpoint takes or returns.
+    extensions[key] = discoveryExtension(opts.schemas?.[key]);
   }
 
   const patterns = Object.keys(routePrices);
@@ -288,49 +202,63 @@ export function paywall(routePrices: RoutePrices, opts: PaywallOptions): Request
     const key = patterns.find((pattern) => routeMatches(pattern, req.method, req.path));
     if (!key) return next(); // free route
     const price = routePrices[key];
+    // Let browser clients read the challenge and the receipt.
+    res.setHeader("Access-Control-Expose-Headers", x402.X402_CORS.exposeHeaders.join(", "));
 
     const resource = resourceUrl(req, opts.baseUrl ?? process.env.PUBLIC_BASE_URL);
-    const accepts = buildAccepts(price, resource, descriptions[key], opts.schemas?.[key]);
 
-    if (accepts.length === 0) {
-      res.status(500).json({
-        error: "no_payment_rail",
-        message: "No payment rail is configured. Set PAY_TO_ADDRESS and/or SOLANA_PAY_TO_ADDRESS.",
+    let accepts: x402.PaymentRequirements[];
+    try {
+      accepts = await x402.buildAccepts({ price });
+    } catch (err) {
+      res.status(502).json({
+        error: "facilitator_unreachable",
+        message: `could not load the facilitator's supported rails: ${(err as Error).message}`,
       });
       return;
     }
 
-    const header = req.header("X-PAYMENT");
-    if (!header) return challenge(res, accepts);
-
-    // ---- Decode the payment payload ----
-    let payload: PaymentPayload;
-    try {
-      payload = PaymentPayloadSchema.parse(JSON.parse(safeBase64Decode(header)));
-    } catch (err) {
-      return challenge(res, accepts, `invalid X-PAYMENT header: ${(err as Error).message}`);
+    if (accepts.length === 0) {
+      res.status(500).json({
+        error: "no_payment_rail",
+        message:
+          "No payment rail is configured. Set PAY_TO_ADDRESS and/or SOLANA_PAY_TO_ADDRESS, and a FACILITATOR_URL that settles their networks.",
+      });
+      return;
     }
 
+    const challenge = async (error: string) =>
+      x402.sendPaymentRequired(
+        res,
+        await x402.paymentRequired(
+          accepts,
+          { url: resource, description: descriptions[key], mimeType: "application/json", serviceName: opts.service },
+          error,
+          extensions[key],
+        ),
+      );
+
+    const payment = x402.readPayment(req);
+    if (payment.status === "none") return challenge("PAYMENT-SIGNATURE header is required");
+    if (payment.status === "invalid") return challenge(payment.error);
+    const payload = payment.payload;
+
     // ---- Pick the requirement matching the rail the client chose ----
-    const requirement = accepts.find(
-      (a) => a.network === payload.network && a.scheme === payload.scheme,
-    );
+    const requirement = x402.matchRequirement(accepts, payload);
     if (!requirement) {
       return challenge(
-        res,
-        accepts,
-        `unsupported rail: this endpoint does not accept ${payload.scheme} on ${payload.network}`,
+        `unsupported rail: this endpoint does not accept ${payload.accepted.scheme} on ${payload.accepted.network} for this amount`,
       );
     }
 
-    const facilitator = useFacilitator({ url: facilitatorFor(requirement.network) as `${string}://${string}` });
-
     // ---- Verify ----
+    let payer: string | null = null;
     try {
-      const verification = await facilitator.verify(payload, requirement);
+      const verification = await x402.verifyPayment(payload, requirement);
       if (!verification.isValid) {
-        return challenge(res, accepts, `payment rejected: ${verification.invalidReason ?? "unknown reason"}`);
+        return challenge(`payment rejected: ${verification.invalidReason ?? "unknown reason"}`);
       }
+      payer = verification.payer ?? null;
     } catch (err) {
       res.status(502).json({
         error: "facilitator_unreachable",
@@ -339,35 +267,25 @@ export function paywall(routePrices: RoutePrices, opts: PaywallOptions): Request
       return;
     }
 
-    // ---- Settle, then hand off to the route so it can return the artifact ----
-    try {
-      const settlement = await facilitator.settle(payload, requirement);
-      if (!settlement.success) {
-        return challenge(res, accepts, `settlement failed: ${settlement.errorReason ?? "unknown reason"}`);
-      }
-      const receipt: PaymentReceipt = {
-        success: true,
-        rail: requirement.network.startsWith("solana") ? "solana" : "evm",
-        network: settlement.network ?? requirement.network,
-        transaction: settlement.transaction ?? null,
-        payer: settlement.payer ?? null,
-        amount: requirement.maxAmountRequired,
-        asset: requirement.asset,
-        resource,
-      };
-      // Route handlers read this via `paymentReceipt(res)` to embed the
-      // settlement (tx hash / signature + rail) in the artifact they return.
-      res.locals.x402 = receipt;
-      res.setHeader("X-PAYMENT-RESPONSE", safeBase64Encode(JSON.stringify(receipt)));
-      res.setHeader("Access-Control-Expose-Headers", "X-PAYMENT-RESPONSE");
-    } catch (err) {
-      res.status(502).json({
-        error: "settlement_error",
-        message: `could not settle payment: ${(err as Error).message}`,
-      });
-      return;
-    }
-
+    // ---- Run the route; settle only if it answered below 400 ----
+    const receipt: PaymentReceipt = {
+      success: true,
+      rail: x402.isSolana(requirement.network) ? "solana" : "evm",
+      network: requirement.network,
+      transaction: null,
+      payer,
+      amount: requirement.amount,
+      asset: requirement.asset,
+      resource,
+    };
+    // Route handlers read this via `paymentReceipt(res)`.
+    res.locals.x402 = receipt;
+    x402.settleOnSuccess(res, payload, requirement, {
+      onSettled: (s) => {
+        receipt.transaction = s.transaction || null;
+        receipt.payer = s.payer ?? receipt.payer;
+      },
+    });
     next();
   };
 }
@@ -379,7 +297,7 @@ export function paywall(routePrices: RoutePrices, opts: PaywallOptions): Request
  * SPL transfer the buyer signs. These two actions do that:
  *
  *   POST /api/x402-checkout?action=prepare  → unsigned tx (base64) for the accept
- *   POST /api/x402-checkout?action=encode   → wraps the signed tx into `X-PAYMENT`
+ *   POST /api/x402-checkout?action=encode   → wraps the signed tx into the payment header
  *
  * EVM clients never need this — they sign EIP-3009 typed data locally.
  *

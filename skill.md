@@ -14,43 +14,54 @@ transcribe.
 
 ## Payment
 
-This service speaks **x402** (HTTP 402 Payment Required). Every paid route answers an
-unpaid request with a 402 whose `accepts` array carries **two rails — USDC on Base (EVM)
-and USDC on Solana. Your client picks whichever it can sign.**
+This service speaks **x402 v2** (HTTP 402 Payment Required). Every paid route answers an
+unpaid request with a 402 whose `PaymentRequired` object (in the `PAYMENT-REQUIRED` header,
+base64, and as the JSON body) carries **two rails — USDC on Base (EVM) and USDC on Solana.
+Your client picks whichever it can sign.**
 
 ```jsonc
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": { "url": "http://localhost:4028/search", "mimeType": "application/json",
+    "description": "Podcast search: matching shows with metadata and each one's latest episode",
+    "serviceName": "x402-podcasts" },
   "accepts": [
-    { "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "2000",
+    { "scheme": "exact", "network": "eip155:84532", "amount": "2000",
       "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
       "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-      "resource": "http://localhost:4028/search", "mimeType": "application/json",
-      "maxTimeoutSeconds": 60, "extra": { "name": "USDC", "version": "2" } },
-    { "scheme": "exact", "network": "solana", "maxAmountRequired": "2000",
-      "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "maxTimeoutSeconds": 120, "extra": { "name": "USDC", "version": "2" } },
+    { "scheme": "exact", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "amount": "2000",
+      "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-      "resource": "http://localhost:4028/search", "mimeType": "application/json",
-      "maxTimeoutSeconds": 60,
-      "extra": { "name": "USD Coin", "decimals": 6, "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4" } }
-  ]
+      "maxTimeoutSeconds": 120, "extra": { "feePayer": "<the facilitator's fee payer>" } }
+  ],
+  "extensions": { "bazaar": { "info": { "input": { … }, "output": { … } }, "schema": { … } } }
 }
 ```
 
-- **Protocol:** x402 v1, scheme `exact` · **Asset:** USDC (6 decimals) on both rails
-- **Invocation contract:** every accept also carries `outputSchema.input` (how to build the
-  request — method, query/path params, JSON body fields) and `outputSchema.output` (the JSON
-  Schema of the 200 body). Both are elided above for readability and both are generated from
-  `openapi.json`, so an agent can plan and call the route from the challenge alone.
-- **Networks:** `base-sepolia` (default) or `base`; `solana` (default) or `solana-devnet`
-- **Facilitators:** `https://x402.org/facilitator` (EVM) and `https://facilitator.payai.network`
-  (Solana) — override with `FACILITATOR_URL` / `SOLANA_FACILITATOR_URL`
-- **How to pay:** any x402 client. `x402-fetch` + `viem` on the EVM rail; on Solana build the
-  SPL `transferChecked` (the fee is sponsored by `extra.feePayer`, so you need no SOL), sign
-  it, and base64 the envelope into `X-PAYMENT`.
-- **Receipt:** paid responses carry `X-PAYMENT-RESPONSE` (base64 JSON: `rail`, `network`,
-  `transaction`, `payer`, `amount`) and repeat it inline as `receipt`.
+- **Protocol:** x402 v2, scheme `exact` · **Asset:** USDC (6 decimals) on both rails.
+  A v1 `PAYMENT-SIGNATURE` header is refused with a 402 that says to resend in `PAYMENT-SIGNATURE`.
+- **Invocation contract:** the challenge carries the Bazaar discovery extension
+  (`extensions.bazaar`): `info.input` (how to build the request — method, query/path params)
+  and `info.output` (an example of the 200 body), with JSON Schemas for both. They are elided
+  above and generated from `openapi.json`, so an agent can plan and call the route from the
+  challenge alone.
+- **Networks** (CAIP-2): `eip155:84532` Base Sepolia (default) or `eip155:8453` Base;
+  `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` Solana Devnet (default) or
+  `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` Solana mainnet. Solana follows the EVM side, so
+  both rails default to test networks.
+- **Facilitator:** one for both rails — `https://x402.org/facilitator` on testnets,
+  `https://facilitator.payai.network` on mainnet; override with `FACILITATOR_URL`.
+- **How to pay:** any x402 v2 client. `@x402/fetch` with `ExactEvmScheme` from
+  `@x402/evm/exact/client` (and a `viem` account) on the EVM rail, or `ExactSvmScheme` from
+  `@x402/svm/exact/client` on Solana (the fee is paid by `extra.feePayer`, so you need no SOL).
+- **When you are charged:** the payment is verified, the route runs, and it settles only if
+  the route answered below 400. Errors cost nothing.
+- **Receipt:** paid responses carry `PAYMENT-RESPONSE` (base64 JSON: `success`,
+  `transaction`, `network`, `payer`). The body repeats the payment inline as `receipt`
+  (`rail`, `network`, `payer`, `amount`, `asset`); its `transaction` is `null` because
+  settlement happens after the body is built — read the hash from the header.
 
 Payment is per request. No account, no key, no minimum.
 
@@ -102,7 +113,7 @@ usually enough to go from a topic to a playable audio URL.
     }
   ],
   "searchedAt": "2026-08-07T12:00:00.000Z",
-  "receipt": { "success": true, "rail": "evm", "network": "base-sepolia", "transaction": "0x…" }
+  "receipt": { "success": true, "rail": "evm", "network": "eip155:84532", "transaction": null, "payer": "0x…", "amount": "2000" }
 }
 ```
 
@@ -145,7 +156,7 @@ Full record for one episode, by Podcast Index episode id (the `episodeId` from `
     "guid": "PC20-180-2026-07-31"
   },
   "fetchedAt": "2026-08-07T12:00:00.000Z",
-  "receipt": { "success": true, "rail": "solana", "network": "solana", "transaction": "5Qm…" }
+  "receipt": { "success": true, "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "transaction": null, "payer": "7xK…", "amount": "2000" }
 }
 ```
 
@@ -185,11 +196,11 @@ instant at <https://api.podcastindex.org/signup>.
 | status | body `error` | meaning |
 |---|---|---|
 | 400 | `BAD_REQUEST` | `q` missing, longer than 200 chars, `max` not a number, or a non-integer episode id |
-| 402 | — | payment required or rejected; body is the dual-rail challenge with `error` explaining why |
+| 402 | — | payment required, rejected or not settled; body (and `PAYMENT-REQUIRED`) is the dual-rail challenge with `error` explaining why |
 | 404 | `EPISODE_NOT_FOUND` | no such episode (in fixture mode, the message lists the ids that do exist) |
 | 502 | `PODCAST_INDEX_AUTH_FAILED` | the deployment's Podcast Index credentials were rejected |
 | 502 | `PODCAST_INDEX_RATE_LIMITED` | upstream rate limit — retry with backoff |
 | 502 | `PODCAST_INDEX_ERROR` | upstream returned something unexpected |
 | 504 | `PODCAST_INDEX_TIMEOUT` | upstream did not answer within 12 seconds |
 
-**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.
+**Not charged:** the payment settles only after the route answered below 400, so every 4xx and 5xx in this table costs nothing; those responses carry no `PAYMENT-RESPONSE`. If settlement fails you get a 402 instead of the result.

@@ -93,7 +93,7 @@ a{color:var(--accent)}
 <section class="wrap">
   <h2>How a paid call works</h2>
   <figure>
-  <svg viewBox="0 0 880 250" role="img" aria-label="Flow: the agent requests a resource, the server answers 402 with two payment rails, the agent signs on Base or Solana, the facilitator verifies and settles, and the server returns 200 with the artifact.">
+  <svg viewBox="0 0 880 250" role="img" aria-label="Flow: the agent requests a resource, the server answers 402 with two payment rails, the agent signs on Base or Solana, the facilitator verifies it, the server runs the route, settles only if it succeeded, and returns 200 with the artifact.">
     <defs>
       <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
         <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/>
@@ -108,7 +108,7 @@ a{color:var(--accent)}
       <!-- 2. the 402 -->
       <rect x="166" y="93" width="170" height="64" rx="10" fill="var(--card)" stroke="var(--accent)"/>
       <text x="251" y="116" font-size="14" font-weight="600" fill="var(--accent)">402 Payment Required</text>
-      <text x="251" y="136" font-size="11" fill="var(--muted)">accepts: [ two rails ]</text>
+      <text x="251" y="136" font-size="11" fill="var(--muted)">PAYMENT-REQUIRED: two rails</text>
   
       <!-- 3a. EVM rail -->
       <rect x="376" y="25" width="164" height="58" rx="10" fill="var(--card)" stroke="var(--border)"/>
@@ -124,8 +124,8 @@ a{color:var(--accent)}
   
       <!-- 4. settle -->
       <rect x="576" y="93" width="170" height="64" rx="10" fill="var(--card)" stroke="var(--border)"/>
-      <text x="661" y="116" font-size="13" font-weight="600" fill="var(--fg)">X-PAYMENT</text>
-      <text x="661" y="136" font-size="11" fill="var(--muted)">facilitator: verify → settle</text>
+      <text x="661" y="116" font-size="13" font-weight="600" fill="var(--fg)">PAYMENT-SIGNATURE</text>
+      <text x="661" y="136" font-size="11" fill="var(--muted)">verify → route → settle</text>
   
       <!-- 5. the goods -->
       <rect x="786" y="93" width="86" height="64" rx="10" fill="var(--accent)"/>
@@ -142,7 +142,7 @@ a{color:var(--accent)}
       </g>
     </g>
   </svg>
-    <figcaption>One round trip of overhead. Every 402 quotes both rails; the client signs whichever chain it holds USDC on.</figcaption>
+    <figcaption>One round trip of overhead. Every 402 quotes both rails; the client signs whichever chain it holds USDC on. The payment settles only if the route answered below 400, so errors cost nothing.</figcaption>
   </figure>
 </section>
 
@@ -151,20 +151,21 @@ a{color:var(--accent)}
   <div class="rails">
     <div class="rail">
       <b>USDC on Base</b>
-      <div class="k">network <code>base-sepolia</code> / <code>base</code></div>
+      <div class="k">network <code>eip155:84532</code> (Base Sepolia, default) / <code>eip155:8453</code> (Base)</div>
       <div class="k">scheme <code>exact</code> · EIP-3009 <code>transferWithAuthorization</code></div>
       <div class="k">payTo <code>0x40252CFDF8B20Ed757D61ff157719F33Ec332402</code></div>
     </div>
     <div class="rail">
       <b>USDC on Solana</b>
-      <div class="k">network <code>solana</code> / <code>solana-devnet</code></div>
-      <div class="k">scheme <code>exact</code> · SPL <code>transferChecked</code>, fee sponsored</div>
+      <div class="k">network <code>solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1</code> (Devnet, default) / <code>solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp</code> (mainnet)</div>
+      <div class="k">scheme <code>exact</code> · SPL <code>transferChecked</code>, fee paid by the facilitator</div>
       <div class="k">payTo <code>WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW</code></div>
     </div>
   </div>
-  <p style="margin-top:14px">Both rails appear in the <code>accepts</code> array of every 402. Settlement runs through
-  the <a href="https://x402.org/facilitator">x402 facilitator</a>, and the 200 carries an
-  <code>X-PAYMENT-RESPONSE</code> receipt naming the rail and the transaction.</p>
+  <p style="margin-top:14px">Both rails appear in the <code>accepts</code> array of every 402 (x402 v2, CAIP-2 network ids),
+  and both default to test networks. One facilitator settles both rails (the
+  <a href="https://x402.org/facilitator">x402.org facilitator</a> on testnets), and the 200 carries a
+  <code>PAYMENT-RESPONSE</code> receipt naming the network, payer and transaction.</p>
 </section>
 
 <section class="wrap">
@@ -173,12 +174,13 @@ a{color:var(--accent)}
 npm install &amp;&amp; npm run dev              # http://localhost:4028
 
 # 2. search without paying → the dual-rail challenge
-curl -s 'localhost:4028/search?q=linux' | jq '.accepts[] | {network, payTo, maxAmountRequired}'
-# { "network": "base-sepolia", "payTo": "0x40252CF…2402", "maxAmountRequired": "2000" }
-# { "network": "solana",       "payTo": "WwwuGbqH…T3WwW", "maxAmountRequired": "2000" }
+curl -s 'localhost:4028/search?q=linux' | jq '.accepts[] | {network, payTo, amount}'
+# { "network": "eip155:84532", "payTo": "0x40252CF…2402", "amount": "2000" }
+# { "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payTo": "WwwuGbqH…T3WwW", "amount": "2000" }
 
 # 3. pay → shows, each with its newest episode and audio URL
-const pay = wrapFetchWithPayment(fetch, wallet);
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+const pay = wrapFetchWithPayment(fetch, client);   // @x402/fetch
 const res = await pay(`${BASE}/search?q=podcasting%202.0`);
 const { shows } = await res.json();
 

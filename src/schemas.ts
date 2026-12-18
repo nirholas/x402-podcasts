@@ -1,7 +1,7 @@
 // GENERATED from openapi.json — do not edit by hand.
 //
-// Per-route invocation contracts published inside the x402 402 challenge as
-// `accepts[].outputSchema`. `input` tells an agent how to build the request
+// Per-route invocation contracts published inside the x402 v2 402 challenge as
+// the Bazaar discovery extension (`extensions.bazaar`). `input` tells an agent how to build the request
 // (method, query/path params, JSON body fields); `output` is the JSON Schema of
 // the 200 body it gets back once payment settles.
 //

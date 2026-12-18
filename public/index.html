@@ -67,8 +67,8 @@ footer a{margin:0 8px;white-space:nowrap}
 <section class="wrap">
   <h2>Paid routes</h2>
   <p>An unpaid request returns <code>402</code> with an <code>accepts</code> array carrying both
-  rails and, for each, an <code>outputSchema</code> describing exactly what to send and what
-  comes back — so an agent can decide and then call correctly without reading this page.</p>
+  rails, plus the route&#x27;s input and output schemas in <code>extensions.bazaar</code>
+  describing exactly what to send and what comes back — so an agent can decide and then call correctly without reading this page.</p>
   <div class="tablewrap">
     <table>
       <thead><tr><th>Route</th><th>Price</th><th>Returns</th></tr></thead>
@@ -100,13 +100,16 @@ footer a{margin:0 8px;white-space:nowrap}
 <section class="wrap">
   <h2>Try it</h2>
   <p>Look at the challenge before paying anything:</p>
-  <pre><code>curl -s &#x27;http://localhost:4028/search?q=lex+fridman&#x27; | jq &#x27;.accepts[0].outputSchema&#x27;</code></pre>
-  <p>Then let a wallet answer it. <code>x402-fetch</code> wraps <code>fetch</code>, catches the
-  402, signs, and retries — the paid body lands in the same call:</p>
-  <pre><code>import { wrapFetchWithPayment } from &quot;x402-fetch&quot;;
+  <pre><code>curl -s &#x27;http://localhost:4028/search?q=lex+fridman&#x27; | jq &#x27;.extensions.bazaar&#x27;</code></pre>
+  <p>Then let a wallet answer it. <code>@x402/fetch</code> wraps <code>fetch</code>, catches the
+  402, signs, and retries with <code>PAYMENT-SIGNATURE</code> — the paid body lands in the same
+  call, and the payment settles only if the route succeeded:</p>
+  <pre><code>import { wrapFetchWithPayment, x402Client } from &quot;@x402/fetch&quot;;
+import { ExactEvmScheme } from &quot;@x402/evm/exact/client&quot;;
 import { privateKeyToAccount } from &quot;viem/accounts&quot;;
 
-const pay = wrapFetchWithPayment(fetch, privateKeyToAccount(process.env.PRIVATE_KEY));
+const client = new x402Client().register(&quot;eip155:*&quot;, new ExactEvmScheme(privateKeyToAccount(process.env.PRIVATE_KEY)));
+const pay = wrapFetchWithPayment(fetch, client);
 const res = await pay(&quot;http://localhost:4028/search?q=lex%20fridman&amp;max=5&quot;);
 console.log(await res.json());</code></pre>
 </section>

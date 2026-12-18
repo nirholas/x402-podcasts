@@ -19,7 +19,7 @@ cd x402-podcasts && npm install
 npm run dev        # tsx src/server.ts, listens on :4028 (PORT overrides)
 ```
 
-Environment (see `.env.example`): `PODCAST_INDEX_KEY` and `PODCAST_INDEX_SECRET` (Podcast Index API credentials; without them the service serves labelled fixtures). Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`), `SOLANA_NETWORK`, `FACILITATOR_URL`, `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
+Environment (see `.env.example`): `PODCAST_INDEX_KEY` and `PODCAST_INDEX_SECRET` (Podcast Index API credentials; without them the service serves labelled fixtures). Payment settings: `PAY_TO_ADDRESS` (Base receive address), `SOLANA_PAY_TO_ADDRESS`, `NETWORK` (`base-sepolia` default, or `base`; Solana follows it, so both rails default to test networks), `SOLANA_NETWORK`, `FACILITATOR_URL` (one facilitator for both rails), `PUBLIC_BASE_URL`. Set your own pay-to addresses to be paid yourself. `npm run build` then `npm start` runs the compiled server.
 
 ## Routes
 
@@ -31,7 +31,7 @@ Environment (see `.env.example`): `PODCAST_INDEX_KEY` and `PODCAST_INDEX_SECRET`
 
 ## Paying
 
-An unpaid request to a paid route returns 402 with an `accepts` array listing both rails (USDC on Base or Solana). Sign the entry your wallet supports and retry with the base64 `X-PAYMENT` header. The settlement receipt is in the `X-PAYMENT-RESPONSE` header. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `x402-fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `BASE_URL` (default `http://localhost:4028`).
+The service speaks x402 v2. An unpaid request to a paid route returns 402 with the challenge in the `PAYMENT-REQUIRED` header (and the body): an `accepts` array listing both rails (USDC on Base or Solana, CAIP-2 network ids). Sign the entry your wallet supports and retry with the base64 `PAYMENT-SIGNATURE` header. The payment settles only if the route answers below 400; the settlement receipt is in the `PAYMENT-RESPONSE` header. The reference client is `examples/agent-client.ts` (`npm run client`), which uses `@x402/fetch` with `PRIVATE_KEY` for a Base Sepolia wallet and `BASE_URL` (default `http://localhost:4028`).
 
 Errors: 400 `BAD_REQUEST`, 404 `EPISODE_NOT_FOUND`, 502 `PODCAST_INDEX_AUTH_FAILED`, `PODCAST_INDEX_RATE_LIMITED` (retry with backoff) or `PODCAST_INDEX_ERROR`, 504 `PODCAST_INDEX_TIMEOUT` (upstream gave no answer within 12 seconds).
 

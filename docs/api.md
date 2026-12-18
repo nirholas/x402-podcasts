@@ -32,7 +32,7 @@ Every paid response carries a `source` field. Read it before you trust the data 
 | `count` | integer | number of shows in `shows` |
 | `shows` | `Show[]` | see below |
 | `searchedAt` | ISO 8601 | when the query ran |
-| `receipt` | object \| null | settlement receipt, mirroring `X-PAYMENT-RESPONSE` |
+| `receipt` | object \| null | the payment for this call (rail, network, payer, amount, asset); `transaction` is `null` because settlement happens after the body is built — the hash is in `PAYMENT-RESPONSE` |
 
 #### `Show`
 
@@ -76,7 +76,7 @@ Every paid response carries a `source` field. Read it before you trust the data 
 ### Example
 
 ```bash
-curl -s 'localhost:4028/search?q=podcasting%202.0&max=2' -H "X-PAYMENT: $PAID" | jq
+curl -s 'localhost:4028/search?q=podcasting%202.0&max=2' -H "PAYMENT-SIGNATURE: $PAID" | jq
 ```
 
 ```json
@@ -117,8 +117,8 @@ curl -s 'localhost:4028/search?q=podcasting%202.0&max=2' -H "X-PAYMENT: $PAID" |
   "receipt": {
     "success": true,
     "rail": "evm",
-    "network": "base-sepolia",
-    "transaction": "0xabc…",
+    "network": "eip155:84532",
+    "transaction": null,
     "payer": "0xYourWallet",
     "amount": "2000",
     "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
@@ -138,13 +138,13 @@ the upstream work — ask for what you need.
 | status | `error` | cause |
 |---|---|---|
 | 400 | `BAD_REQUEST` | `q` missing or empty, `q` longer than 200 characters, `max` not a number |
-| 402 | — | payment required or rejected; body is the challenge |
+| 402 | — | payment required, rejected or not settled; body (and `PAYMENT-REQUIRED`) is the challenge |
 | 502 | `PODCAST_INDEX_AUTH_FAILED` | the deployment's credentials were rejected |
 | 502 | `PODCAST_INDEX_RATE_LIMITED` | upstream rate limit — back off and retry |
 | 502 | `PODCAST_INDEX_ERROR` | upstream returned something unexpected |
 | 504 | `PODCAST_INDEX_TIMEOUT` | upstream did not answer within 12 seconds |
 
-**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.
+**Not charged:** the payment settles only after the route answered below 400, so every 4xx and 5xx in this table costs nothing and carries no `PAYMENT-RESPONSE`.
 
 ---
 
@@ -198,11 +198,11 @@ when you have an id from elsewhere.
 | status | `error` | cause |
 |---|---|---|
 | 400 | `BAD_REQUEST` | the id is not a positive integer |
-| 402 | — | payment required or rejected |
+| 402 | — | payment required, rejected or not settled |
 | 404 | `EPISODE_NOT_FOUND` | no such episode. In fixture mode the message lists the ids that do exist |
 | 502 / 504 | `PODCAST_INDEX_*` | upstream trouble, as above |
 
-**Charged:** payment settles before the route handler runs, so every 4xx and 5xx in this table other than the 402 is returned after the payment has been taken. Validate `q`, `max` and the id on the client before you pay.
+**Not charged:** the payment settles only after the route answered below 400, so every 4xx and 5xx in this table costs nothing and carries no `PAYMENT-RESPONSE`.
 
 ---
 
@@ -238,13 +238,23 @@ only ever see x402.
 
 ## Payment
 
-### The 402 body
+### The 402 challenge
+
+x402 v2. The `PaymentRequired` object goes out base64-encoded in the `PAYMENT-REQUIRED`
+header and as the JSON body:
 
 ```jsonc
 {
-  "x402Version": 1,
-  "error": "X-PAYMENT header is required",
-  "accepts": [ /* one PaymentRequirements per rail */ ]
+  "x402Version": 2,
+  "error": "PAYMENT-SIGNATURE header is required",
+  "resource": {
+    "url": "http://localhost:4028/search",          // absolute URL, path only — the query string does not affect price
+    "description": "Podcast search: matching shows…",
+    "mimeType": "application/json",
+    "serviceName": "x402-podcasts"
+  },
+  "accepts": [ /* one PaymentRequirements per rail */ ],
+  "extensions": { "bazaar": { /* the route's input and output schemas */ } }
 }
 ```
 
@@ -253,29 +263,41 @@ only ever see x402.
 | field | example | notes |
 |---|---|---|
 | `scheme` | `"exact"` | the only scheme accepted |
-| `network` | `"base-sepolia"` / `"solana"` | switched by `NETWORK` and `SOLANA_NETWORK` |
-| `maxAmountRequired` | `"2000"` | base units; USDC has 6 decimals, so this is $0.002 |
-| `resource` | `"http://localhost:4028/search"` | absolute URL, path only — the query string does not affect price |
-| `description` | `"Podcast search: matching shows…"` | shown by wallets and the checkout modal |
-| `mimeType` | `"application/json"` | what the 200 will be |
-| `payTo` | `0x40252CF…` / `WwwuGbqH…` | receive address for that rail |
-| `maxTimeoutSeconds` | `60` | how long the authorisation stays valid |
+| `network` | `"eip155:84532"` / `"solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"` | CAIP-2: Base Sepolia / Solana Devnet by default; `NETWORK=base` gives `eip155:8453` / `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` |
+| `amount` | `"2000"` | atomic units; USDC has 6 decimals, so this is $0.002 |
 | `asset` | USDC address / SPL mint | the token you pay in |
-| `extra` | `{ name, version }` / `{ name, decimals, feePayer }` | EIP-712 domain on EVM; the fee sponsor on Solana |
+| `payTo` | `0x40252CF…` / `WwwuGbqH…` | receive address for that rail |
+| `maxTimeoutSeconds` | `120` | how long the authorisation stays valid |
+| `extra` | `{ name, version }` / `{ feePayer }` | EIP-712 domain on EVM; the facilitator's fee payer on Solana |
+
+The client retries with `PAYMENT-SIGNATURE`: base64 of an x402 v2 `PaymentPayload` that
+echoes the chosen entry in `accepted`. The server verifies it, runs the route, and settles
+only if the route answered below 400.
 
 ### The receipt
 
-Paid responses set `X-PAYMENT-RESPONSE` to base64 JSON and repeat it inline as `receipt`:
+Paid responses set `PAYMENT-RESPONSE` to the facilitator's settlement, base64 JSON:
+
+```json
+{
+  "success": true,
+  "transaction": "5Qm…",
+  "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+  "payer": "…"
+}
+```
+
+The body repeats the payment inline as `receipt`, written before settlement:
 
 ```json
 {
   "success": true,
   "rail": "solana",
-  "network": "solana",
-  "transaction": "5Qm…",
+  "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+  "transaction": null,
   "payer": "…",
   "amount": "2000",
-  "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
   "resource": "http://localhost:4028/search"
 }
 ```
@@ -284,11 +306,12 @@ Paid responses set `X-PAYMENT-RESPONSE` to base64 JSON and repeat it inline as `
 
 | `error` | meaning |
 |---|---|
-| `X-PAYMENT header is required` | first, unpaid attempt — normal |
-| `invalid X-PAYMENT header: …` | not base64, or not a valid x402 payload |
-| `unsupported rail: this endpoint does not accept exact on <network>` | you signed on a rail this server does not take |
+| `PAYMENT-SIGNATURE header is required` | first, unpaid attempt — normal |
+| `invalid PAYMENT-SIGNATURE header: …` / `PAYMENT-SIGNATURE must carry an x402 v2 PaymentPayload` | not base64, or not a valid x402 v2 payload |
+| `x402 v1 PAYMENT-SIGNATURE header is not accepted: …` | a v1 client; resend the payment in `PAYMENT-SIGNATURE` |
+| `unsupported rail: this endpoint does not accept exact on <network> for this amount` | you signed on a rail, or for an amount, this server does not take |
 | `payment rejected: <reason>` | the facilitator's `invalidReason` — `insufficient_funds`, `payment_expired`, `invalid_exact_evm_payload_signature`, … |
-| `settlement failed: <reason>` | verified but could not be broadcast |
+| the facilitator's `errorReason` (body also has `settlement`) | verified, the route answered, but settlement failed: you get this instead of the result |
 
-A facilitator outage returns `502 facilitator_unreachable` or `502 settlement_error` rather
-than a 402, so a retry loop cannot mistake an outage for a price.
+A facilitator outage during verification returns `502 facilitator_unreachable` rather than a
+402, so a retry loop cannot mistake an outage for a price.

@@ -18,23 +18,25 @@ format is specified by [`x402-skill-md`](https://github.com/nirholas/x402-skill-
 
 ```jsonc
 {
-  "x402Version": 1,
+  "x402Version": 2,
   "name": "x402-podcasts",
   "upstream": { "name": "Podcast Index", "auth": "free key, env-gated" },
   "rails": [
-    { "rail": "evm",    "network": "base-sepolia", "asset": "USDC", "payTo": "0x40252CF…2402" },
-    { "rail": "solana", "network": "solana",       "asset": "USDC", "payTo": "WwwuGbqH…T3WwW" }
+    { "rail": "evm",    "network": "eip155:84532", "asset": "USDC", "payTo": "0x40252CF…2402" },
+    { "rail": "solana", "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "asset": "USDC", "payTo": "WwwuGbqH…T3WwW" }
   ],
   "resources": [
     { "resource": "GET /search", "price": "$0.002",
       "inputSchema":  { "required": ["q"], "…": {} },
       "outputSchema": { "required": ["query", "source", "count", "shows"], "…": {} },
-      "accepts": [ { "network": "base-sepolia", … }, { "network": "solana", … } ] }
+      "accepts": [ { "network": "eip155:84532", … }, { "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", … } ] }
   ]
 }
 ```
 
-Plan against `outputSchema` before spending; budget against `price`.
+Plan against `outputSchema` before spending; budget against `price`. The server fills in
+the `rails` and each resource's `accepts` from its live configuration, so the networks are
+the ones it really takes (Base Sepolia and Solana Devnet by default).
 
 **`GET /`** — also free, and worth one call before you spend anything: it reports whether
 this deployment is serving live Podcast Index data or fixtures, and in fixture mode lists
@@ -48,61 +50,62 @@ Every paid route answers an unpaid request with 402 and a **dual-rail** `accepts
 USDC on Base, USDC on Solana, same price, same artifact. Pick whichever chain your wallet
 lives on — the server has no preference.
 
+The challenge comes in the `PAYMENT-REQUIRED` header (base64) and as the JSON body. Any
+x402 v2 client handles it: it signs for the rail it has a key for and retries with
+`PAYMENT-SIGNATURE`.
+
 **EVM rail** — sign an EIP-3009 `transferWithAuthorization`:
 
 ```ts
-import { wrapFetchWithPayment } from "x402-fetch";
-const pay = wrapFetchWithPayment(fetch, wallet);       // viem wallet client
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(privateKeyToAccount(key)));
+const pay = wrapFetchWithPayment(fetch, client);
 const res = await pay(`${BASE}/search?q=${encodeURIComponent(topic)}`);
 const { shows, source } = await res.json();
 ```
 
-**Solana rail** — build and sign the SPL transfer, then send the envelope:
+**Solana rail** — register the SVM scheme on the same client; it builds and signs the SPL
+transfer:
 
 ```ts
-import { prepareSolanaCheckout, encodeX402Payment } from "@three-ws/x402-payment-modal/server";
+import { ExactSvmScheme } from "@x402/svm/exact/client";
 
-const accept = challenge.accepts.find((a) => a.network.startsWith("solana"));
-const { tx_base64 } = await prepareSolanaCheckout({ accept, buyer: pubkey });
-const { x_payment } = encodeX402Payment({
-  accept,
-  signedTxBase64: await wallet.signTransaction(tx_base64),
-  resourceUrl: url,
-});
-await fetch(url, { headers: { "X-PAYMENT": x_payment } });
+client.register("solana:*", new ExactSvmScheme(solanaSigner)); // a @solana/kit signer
 ```
 
-Those helpers only *build and encode* the payment client-side. Verification and settlement
-happen server-side through the x402 facilitator, on both rails.
-`accept.extra.feePayer` sponsors the SOL network fee, so an agent holding only USDC can pay.
+Verification and settlement happen server-side through the x402 facilitator, on both rails.
+`accept.extra.feePayer` is the facilitator's account that pays the SOL network fee, so an
+agent holding only USDC can pay.
 
 ### Reading the contract before you pay
 
-Every entry in `accepts` carries an `outputSchema` with two halves, so an agent can judge
-whether a call is worth its price and then make it correctly — without fetching the OpenAPI
-document first:
+The 402 carries the route's contract in the Bazaar discovery extension
+(`extensions.bazaar`), so an agent can judge whether a call is worth its price and then make
+it correctly — without fetching the OpenAPI document first:
 
-- **`outputSchema.input`** — `{ type: "http", method, queryParams?, pathParams?, bodyType?,
-  bodyFields? }`. Each value is the JSON Schema for that query parameter, path segment or
-  request-body field.
-- **`outputSchema.output`** — the JSON Schema of the 200 body you receive once payment
-  settles.
+- **`info.input`** — how to call the route (`type: "http"`, `method`, and example query
+  parameters); `schema.properties.input` holds the JSON Schema for each query parameter.
+- **`info.output`** — an example of the 200 body you receive once payment settles;
+  `schema.properties.output` holds its JSON Schema.
 
 Both halves are generated from `openapi.json`, so the runtime challenge and the published
-spec cannot drift apart. Both rails advertise the identical contract: which wallet you pay
-with never changes what the endpoint takes or returns.
+spec cannot drift apart. The contract is the same whichever rail you pay on: your wallet
+never changes what the endpoint takes or returns.
 
 You can probe a paid route safely: the paywall answers before any validation or existence
 check, so an unpaid request with a synthetic id or an empty body still returns the full
-challenge rather than a 404 or a 400. Read the price and the contract first, decide, then pay. Probing is free only while you send no payment: once a payment header is attached, it settles before validation, so a bad `q`, a non-integer id, an unknown episode or an upstream failure is still charged.
+challenge rather than a 404 or a 400. Read the price and the contract first, decide, then pay. A paid request is not charged for a failure either: the payment is verified, the route runs, and it settles only if the route answered below 400, so a bad `q`, a non-integer id, an unknown episode or an upstream failure costs nothing.
 
 ### Protocol version
 
-This service speaks **x402 v1** (`x402Version: 1`) — the version every client shipped in this
-repo, and in the examples above, is written against. v2 relocates the invocation contract to
-`extensions.bazaar.schema` and identifies networks with CAIP-2 ids; agentcash prefers it, and
-moving is a planned upgrade once the clients here can speak both. Until then, read `accepts[]`
-and ignore `extensions`.
+This service speaks **x402 v2** (`x402Version: 2`): the challenge is in the `PAYMENT-REQUIRED`
+header, the payment goes in `PAYMENT-SIGNATURE`, the receipt comes back in
+`PAYMENT-RESPONSE`, and networks are CAIP-2 ids (`eip155:84532`,
+`solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`). A v1 client that sends `PAYMENT-SIGNATURE` gets a 402
+telling it to upgrade.
 
 ## 3. What you get
 
@@ -129,8 +132,8 @@ The 200 body **is** the purchase — no job id, no webhook, nothing to poll:
 }
 ```
 
-Plus `X-PAYMENT-RESPONSE`, a base64 receipt naming the rail, network and transaction — keep
-it to reconcile spend.
+Plus `PAYMENT-RESPONSE`, the facilitator's base64 settlement (`success`, `transaction`,
+`network`, `payer`) — keep it to reconcile spend.
 
 ### Rules worth encoding in your agent
 

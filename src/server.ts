@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -9,6 +10,7 @@ import {
   paymentReceipt,
   type RoutePrices,
 } from "./payments.js";
+import { facilitatorUrl, liveManifest } from "./x402.js";
 import { ROUTE_SCHEMAS } from "./schemas.js";
 import {
   searchShows,
@@ -53,7 +55,9 @@ app.get("/", (_req, res) => {
     openapi: "/openapi.json",
     payment: {
       protocol: "x402",
+      x402Version: 2,
       note: "Pay in USDC on Base or Solana — your client picks the rail.",
+      facilitator: facilitatorUrl(),
       rails: activeRails(),
     },
     dataSource: {
@@ -71,9 +75,19 @@ app.get("/", (_req, res) => {
 app.get("/health", (_req, res) =>
   res.json({ ok: true, uptime: process.uptime(), source: currentSource() }),
 );
-app.get("/.well-known/x402", (_req, res) =>
-  res.type("application/json").sendFile(path.join(ROOT, "public", ".well-known", "x402")),
-);
+// Discovery manifest with the live rails (networks, payTo, facilitator).
+const manifest = JSON.parse(
+  readFileSync(path.join(ROOT, "public", ".well-known", "x402"), "utf8"),
+) as Record<string, unknown>;
+app.get("/.well-known/x402", async (_req, res) => {
+  const live = await liveManifest(manifest);
+  const payment = live.payment as { facilitator: string; rails: unknown[] };
+  // The manifest also lists the facilitator and rails at the top level: keep
+  // them in step with the live config too.
+  res
+    .type("application/json")
+    .send(JSON.stringify({ ...live, facilitator: payment.facilitator, rails: payment.rails }, null, 2));
+});
 app.get("/skill.md", (_req, res) => res.type("text/markdown").sendFile(path.join(ROOT, "skill.md")));
 app.get("/openapi.json", (_req, res) => res.sendFile(path.join(ROOT, "openapi.json")));
 app.use(express.static(path.join(ROOT, "public")));
@@ -125,8 +139,9 @@ app.listen(PORT, () => {
   console.log(`\nx402-podcasts listening on http://localhost:${PORT}`);
   console.log("Payment rails (USDC — the client picks):");
   for (const r of activeRails()) {
-    console.log(`  ${r.rail.padEnd(7)} ${r.network.padEnd(14)} → ${r.payTo}  via ${r.facilitator}`);
+    console.log(`  ${r.rail.padEnd(7)} ${r.network.padEnd(40)} → ${r.payTo}`);
   }
+  console.log(`  facilitator: ${facilitatorUrl()}`);
   if (usingSuiteDefaultPayTo()) {
     console.log(
       "  note: using suite default payTo — set PAY_TO_ADDRESS / SOLANA_PAY_TO_ADDRESS to receive funds yourself",

@@ -13,7 +13,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "x-guidance": "Podcast search and episode intel over the Podcast Index API, per query. Every paid route answers an unpaid request with HTTP 402 and a list of accepted payments (USDC on Base or Solana — pick either), then returns the purchased artifact in the body of the same request once you retry with an X-PAYMENT header. Payment and delivery happen in one round trip; nothing is promised for later. GET /search ($0.002) returns shows + latest episodes GET /episode/:id ($0.002) returns episode detail + enclosure URL"
+    "x-guidance": "Podcast search and episode intel over the Podcast Index API, per query. Every paid route answers an unpaid request with HTTP 402 and a list of accepted payments (USDC on Base or Solana — pick either), then returns the purchased artifact in the body of the same request once you retry with a PAYMENT-SIGNATURE header. Payment and delivery happen in one round trip; nothing is promised for later. GET /search ($0.002) returns shows + latest episodes GET /episode/:id ($0.002) returns episode detail + enclosure URL"
   },
   "servers": [
     {
@@ -151,8 +151,8 @@
           "200": {
             "description": "The purchased result set.",
             "headers": {
-              "X-PAYMENT-RESPONSE": {
-                "description": "Base64 JSON settlement receipt.",
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON x402 v2 SettleResponse (success, transaction, network, payer).",
                 "schema": {
                   "type": "string"
                 }
@@ -170,7 +170,15 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "402": {
-            "$ref": "#/components/responses/PaymentRequired"
+            "$ref": "#/components/responses/PaymentRequired",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON x402 v2 PaymentRequired (same object as the body).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "502": {
             "$ref": "#/components/responses/UpstreamError"
@@ -217,8 +225,8 @@
           "200": {
             "description": "The purchased episode record.",
             "headers": {
-              "X-PAYMENT-RESPONSE": {
-                "description": "Base64 JSON settlement receipt.",
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON x402 v2 SettleResponse (success, transaction, network, payer).",
                 "schema": {
                   "type": "string"
                 }
@@ -236,7 +244,15 @@
             "$ref": "#/components/responses/BadRequest"
           },
           "402": {
-            "$ref": "#/components/responses/PaymentRequired"
+            "$ref": "#/components/responses/PaymentRequired",
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON x402 v2 PaymentRequired (same object as the body).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -266,26 +282,29 @@
   "components": {
     "responses": {
       "PaymentRequired": {
-        "description": "Payment required. The `accepts` array lists both rails — USDC on Base and USDC on Solana. Sign one, base64 it into `X-PAYMENT`, retry.",
+        "description": "Payment required. The `accepts` array lists both rails — USDC on Base and USDC on Solana. Sign one, base64 it into `PAYMENT-SIGNATURE`, retry.",
         "content": {
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PaymentRequiredBody"
             },
             "example": {
-              "x402Version": 1,
-              "error": "X-PAYMENT header is required",
+              "x402Version": 2,
+              "error": "PAYMENT-SIGNATURE header is required",
+              "resource": {
+                "url": "http://localhost:4028/search",
+                "description": "Podcast search: matching shows with metadata and each one's latest episode",
+                "mimeType": "application/json",
+                "serviceName": "x402-podcasts"
+              },
               "accepts": [
                 {
                   "scheme": "exact",
-                  "network": "base-sepolia",
-                  "maxAmountRequired": "2000",
-                  "resource": "http://localhost:4028/search",
-                  "description": "Podcast search: matching shows with metadata and each one's latest episode",
-                  "mimeType": "application/json",
-                  "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
-                  "maxTimeoutSeconds": 60,
+                  "network": "eip155:84532",
+                  "amount": "2000",
                   "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+                  "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402",
+                  "maxTimeoutSeconds": 120,
                   "extra": {
                     "name": "USDC",
                     "version": "2"
@@ -293,18 +312,13 @@
                 },
                 {
                   "scheme": "exact",
-                  "network": "solana",
-                  "maxAmountRequired": "2000",
-                  "resource": "http://localhost:4028/search",
-                  "description": "Podcast search: matching shows with metadata and each one's latest episode",
-                  "mimeType": "application/json",
+                  "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
+                  "amount": "2000",
+                  "asset": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                   "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW",
-                  "maxTimeoutSeconds": 60,
-                  "asset": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                  "maxTimeoutSeconds": 120,
                   "extra": {
-                    "name": "USD Coin",
-                    "decimals": 6,
-                    "feePayer": "2wKupLR9q6wXYppw8Gr2NvWxKBUqm4PPJKkQfoxHDBg4"
+                    "feePayer": "<the facilitator's fee payer>"
                   }
                 }
               ]
@@ -368,17 +382,14 @@
       },
       "PaymentRequirements": {
         "type": "object",
-        "description": "One accepted way to pay for this resource (one rail).",
+        "description": "One accepted payment option (x402 v2 PaymentRequirements).",
         "required": [
           "scheme",
           "network",
-          "maxAmountRequired",
-          "resource",
-          "description",
-          "mimeType",
+          "amount",
+          "asset",
           "payTo",
-          "maxTimeoutSeconds",
-          "asset"
+          "maxTimeoutSeconds"
         ],
         "properties": {
           "scheme": {
@@ -389,64 +400,65 @@
           },
           "network": {
             "type": "string",
-            "enum": [
-              "base",
-              "base-sepolia",
-              "solana",
-              "solana-devnet"
+            "description": "CAIP-2 network id: eip155:8453 (Base), eip155:84532 (Base Sepolia), solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp (Solana), solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1 (Solana Devnet).",
+            "examples": [
+              "eip155:84532",
+              "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
             ]
           },
-          "maxAmountRequired": {
+          "amount": {
             "type": "string",
-            "description": "Amount in asset base units (USDC has 6 decimals)."
+            "description": "Price in USDC atomic units (6 decimals): \"10000\" = $0.01."
           },
-          "resource": {
+          "asset": {
             "type": "string",
-            "format": "uri"
-          },
-          "description": {
-            "type": "string"
-          },
-          "mimeType": {
-            "type": "string"
+            "description": "USDC contract address (EVM) or SPL mint (Solana)."
           },
           "payTo": {
-            "type": "string"
+            "type": "string",
+            "description": "Receive address (0x… for EVM, base58 for Solana)."
           },
           "maxTimeoutSeconds": {
             "type": "integer"
           },
-          "asset": {
-            "type": "string",
-            "description": "USDC contract address or SPL mint."
-          },
           "extra": {
-            "type": "object"
+            "type": "object",
+            "description": "EVM: EIP-712 domain (`name`, `version`). Solana: `feePayer`, the facilitator account that pays the SOL network fee."
           }
         }
       },
       "PaymentRequiredBody": {
         "type": "object",
+        "description": "x402 v2 PaymentRequired. Sent base64-encoded in the PAYMENT-REQUIRED header and as the JSON body.",
         "required": [
           "x402Version",
+          "resource",
           "accepts"
         ],
         "properties": {
           "x402Version": {
             "type": "integer",
             "enum": [
-              1
+              2
             ]
           },
           "error": {
             "type": "string"
           },
+          "resource": {
+            "$ref": "#/components/schemas/ResourceInfo"
+          },
           "accepts": {
             "type": "array",
+            "description": "Accepted payment options: USDC on Base and USDC on Solana.",
             "minItems": 1,
             "items": {
               "$ref": "#/components/schemas/PaymentRequirements"
             }
+          },
+          "extensions": {
+            "type": "object",
+            "description": "x402 extensions, e.g. `bazaar` discovery info."
           }
         }
       },
@@ -719,6 +731,27 @@
               "object",
               "null"
             ]
+          }
+        }
+      },
+      "ResourceInfo": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "serviceName": {
+            "type": "string"
           }
         }
       }

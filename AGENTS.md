@@ -13,7 +13,8 @@ A TypeScript Express service that sells Podcast Index search and episode lookup 
 ## Layout
 
 - `src/server.ts`: Express app: free routes (`/`, `/health`, `/skill.md`, `/.well-known/x402`, `/openapi.json`), paywall mount, `GET /search` and `GET /episode/:id` handlers, error mapping
-- `src/payments.ts`: x402 paywall: both rails, 402 body, facilitator verify and settle (settle runs before the route handler), env defaults
+- `src/payments.ts`: x402 v2 paywall: both rails, 402 challenge, facilitator verify, then settle after the route handler answers below 400
+- `src/x402.ts`: x402 v2 protocol layer shared across the suite (headers, CAIP-2 networks, env defaults, facilitator client); do not edit it per repo
 - `src/podcastindex.ts`: Podcast Index client (SHA-1 header auth), response mapping, fixture shows and episodes, `source` mode
 - `src/schemas.ts`: Input and output schemas used for the discovery manifest and OpenAPI
 - `public/`: Files the app serves: index.html, openapi.json, `.well-known/x402`, favicon, og.png
@@ -37,8 +38,8 @@ There is no test suite. `npm run build` type-checks with `tsc`; `npm run client`
 
 ## Rules
 
-- The paywall settles payment before the route handler runs, so 400, 404 and 502 responses on a paid request are still charged. Do not describe them as free.
-- Base defaults to `base-sepolia` but Solana defaults to mainnet (only `SOLANA_NETWORK=devnet` switches it). Do not write that both rails default to test networks.
+- The paywall verifies the payment, runs the route handler, and settles only if the handler answered below 400. 400, 404, 502 and 504 responses on a paid request are not charged. The `receipt` in the 200 body has no transaction hash; the hash is in the `PAYMENT-RESPONSE` header.
+- Both rails default to test networks: Base Sepolia and Solana Devnet. Solana follows `NETWORK` unless `SOLANA_NETWORK` is set, so `NETWORK=base` puts both rails on mainnet. Networks are CAIP-2 ids on the wire.
 - Fixture mode returns every fixture show when a query matches none. Keep `source` in every response.
 - GitHub Pages serves `docs/*.md` raw (`.nojekyll`), so link them with the `.md` extension.
 - Keep `README.md`, `skill.md`, `openapi.json`, `public/.well-known/x402` and `docs/` in step with `src/` when prices, routes, fields or networks change.

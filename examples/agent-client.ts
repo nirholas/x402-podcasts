@@ -1,16 +1,18 @@
 /**
- * examples/agent-client.ts — search, then resolve an episode to audio, paid.
+ * examples/agent-client.ts — search, then resolve an episode to audio, paid (x402 v2).
  *
  *   PRIVATE_KEY=0x… Q="podcasting 2.0" npm run client
  *
- * `wrapFetchWithPayment` catches each 402, picks the EVM requirement out of the
+ * `wrapFetchWithPayment` from the official `@x402/fetch` client catches each
+ * 402, reads the `PAYMENT-REQUIRED` header, picks the EVM requirement out of the
  * dual-rail `accepts` array, signs an EIP-3009 authorisation for the exact
- * amount, and retries with `X-PAYMENT`. The Solana rail is shown at the bottom.
+ * amount, and retries with `PAYMENT-SIGNATURE`. The payment settles only if the
+ * route answers below 400. The Solana rail is shown at the bottom.
  */
-import { createWalletClient, http, publicActions } from "viem";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from "@x402/core/http";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { base, baseSepolia } from "viem/chains";
-import { wrapFetchWithPayment, decodeXPaymentResponse } from "x402-fetch";
 
 const BASE_URL = process.env.BASE_URL ?? "http://localhost:4028";
 const QUERY = process.env.Q ?? "podcasting 2.0";
@@ -20,12 +22,12 @@ async function showChallenge(): Promise<void> {
   const url = `${BASE_URL}/search?q=${encodeURIComponent(QUERY)}`;
   console.log(`\n① Unpaid request → expect a dual-rail 402\n   GET ${url}`);
   const res = await fetch(url);
-  const body = await res.json();
   console.log(`   HTTP ${res.status}`);
-  for (const a of body.accepts ?? []) {
-    console.log(
-      `   accepts: ${String(a.network).padEnd(14)} ${a.maxAmountRequired} base units USDC → ${a.payTo}`,
-    );
+  const header = res.headers.get("PAYMENT-REQUIRED");
+  if (!header) return;
+  const required = decodePaymentRequiredHeader(header);
+  for (const a of required.accepts) {
+    console.log(`   accepts: ${a.network.padEnd(42)} ${a.amount} atomic units USDC → ${a.payTo}`);
   }
 }
 
@@ -44,16 +46,16 @@ async function main(): Promise<void> {
     return;
   }
 
-  const chain = process.env.NETWORK === "base" ? base : baseSepolia;
   const account = privateKeyToAccount(PRIVATE_KEY);
-  const wallet = createWalletClient({ account, chain, transport: http() }).extend(publicActions);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pay = wrapFetchWithPayment(fetch, wallet as any);
+  // "eip155:*" covers Base and Base Sepolia: the server's 402 says which one.
+  const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+  const pay = wrapFetchWithPayment(fetch, client);
 
-  console.log(`\n② Paying from ${account.address} on ${chain.name} — $0.002 per call`);
+  console.log(`\n② Paying from ${account.address} — $0.002 per call`);
 
   // --- search -------------------------------------------------------------
   const found = await pay(`${BASE_URL}/search?q=${encodeURIComponent(QUERY)}&max=3`);
+  if (!found.ok) throw new Error(`GET /search failed: ${found.status} ${await found.text()}`);
   const results = await found.json();
   console.log(`\n③ 200 — ${results.count} show(s) for "${results.query}" (source: ${results.source})`);
   for (const show of results.shows ?? []) {
@@ -67,8 +69,8 @@ async function main(): Promise<void> {
     }
   }
 
-  const receiptHeader = found.headers.get("x-payment-response");
-  if (receiptHeader) console.log(`\n   X-PAYMENT-RESPONSE:`, decodeXPaymentResponse(receiptHeader));
+  const receiptHeader = found.headers.get("PAYMENT-RESPONSE");
+  if (receiptHeader) console.log(`\n   PAYMENT-RESPONSE:`, decodePaymentResponseHeader(receiptHeader));
 
   // --- one episode in full ------------------------------------------------
   const episodeId = results.shows?.[0]?.latestEpisode?.episodeId;
@@ -79,6 +81,7 @@ async function main(): Promise<void> {
 
   console.log(`\n④ Resolving episode ${episodeId} in full — $0.002`);
   const detail = await pay(`${BASE_URL}/episode/${episodeId}`);
+  if (!detail.ok) throw new Error(`GET /episode failed: ${detail.status} ${await detail.text()}`);
   const { episode, source } = await detail.json();
   console.log(`   ${episode.feedTitle} — ${episode.title}   (source: ${source})`);
   console.log(`   published ${episode.datePublished}, ${Math.round((episode.durationSeconds ?? 0) / 60)} min`);
@@ -98,31 +101,24 @@ main().catch((err) => {
 /* ---------------------------------------------------------------------------
  * Paying on the SOLANA rail instead
  * ---------------------------------------------------------------------------
- * The same 402 carries a `solana` entry. Pick it, build the SPL transferChecked
- * to `payTo` for `maxAmountRequired` base units of the USDC mint, sign it, and
- * base64 the x402 envelope into `X-PAYMENT`:
+ * The same 402 carries a Solana entry (Solana Devnet next to Base Sepolia,
+ * Solana mainnet next to Base). Register the official SVM scheme next to (or
+ * instead of) the EVM one; the client picks whichever rail it has a signer for.
+ * The facilitator's fee payer (`extra.feePayer`) covers the SOL network fee, so
+ * the buyer spends USDC only.
  *
- *   import {
- *     prepareSolanaCheckout,
- *     encodeX402Payment,
- *   } from "@three-ws/x402-payment-modal/server";
+ *   import { ExactSvmScheme } from "@x402/svm/exact/client";
+ *   import { createKeyPairSignerFromBytes } from "@solana/kit";
+ *   import { base58 } from "@scure/base";
  *
- *   const url       = `${BASE_URL}/search?q=linux`;
- *   const challenge = await (await fetch(url)).json();
- *   const accept    = challenge.accepts.find((a: any) => a.network.startsWith("solana"));
- *
- *   const { tx_base64 } = await prepareSolanaCheckout({ accept, buyer: myPubkey });
- *   const signed        = await wallet.signTransaction(tx_base64);   // Phantom, Solflare, a keypair
- *   const { x_payment } = encodeX402Payment({ accept, signedTxBase64: signed, resourceUrl: url });
- *
- *   const res = await fetch(url, { headers: { "X-PAYMENT": x_payment } });
- *
- * `accept.extra.feePayer` sponsors the SOL network fee, so the buyer spends USDC only.
+ *   const signer = await createKeyPairSignerFromBytes(base58.decode(process.env.SOLANA_PRIVATE_KEY!));
+ *   const client = new x402Client().register("solana:*", new ExactSvmScheme(signer));
+ *   const pay = wrapFetchWithPayment(fetch, client);
  *
  * ---------------------------------------------------------------------------
  * The raw dual-rail 402, for reference
  * ---------------------------------------------------------------------------
- *   $ curl -s 'localhost:4028/search?q=linux' | jq '.accepts[] | {network, payTo, maxAmountRequired}'
- *   { "network": "base-sepolia", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "maxAmountRequired": "2000" }
- *   { "network": "solana",       "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "maxAmountRequired": "2000" }
+ *   $ curl -s 'localhost:4028/search?q=linux' | jq '.accepts[] | {network, payTo, amount}'
+ *   { "network": "eip155:84532", "payTo": "0x40252CFDF8B20Ed757D61ff157719F33Ec332402", "amount": "2000" }
+ *   { "network": "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "payTo": "WwwuGbqHrwF5RG89KhUbmRWEvjnRH9k5kVM5p7T3WwW", "amount": "2000" }
  */

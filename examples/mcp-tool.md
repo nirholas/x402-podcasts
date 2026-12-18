@@ -8,7 +8,7 @@ transcript it can actually read.
 ## The server
 
 ```bash
-npm install @modelcontextprotocol/sdk x402-fetch viem zod
+npm install @modelcontextprotocol/sdk @x402/fetch @x402/evm viem zod
 ```
 
 `mcp-podcasts.ts`:
@@ -16,19 +16,27 @@ npm install @modelcontextprotocol/sdk x402-fetch viem zod
 ```ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createWalletClient, http, publicActions } from "viem";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { privateKeyToAccount } from "viem/accounts";
-import { baseSepolia } from "viem/chains";
-import { wrapFetchWithPayment } from "x402-fetch";
 import { z } from "zod";
 
 const BASE_URL = process.env.X402_PODCASTS_URL ?? "http://localhost:4028";
 
 // One wallet, reused for every purchase. Its balance IS the spending cap.
 const account = privateKeyToAccount(process.env.PRIVATE_KEY as `0x${string}`);
-const wallet = createWalletClient({ account, chain: baseSepolia, transport: http() })
-  .extend(publicActions);
-const pay = wrapFetchWithPayment(fetch, wallet as never);
+const client = new x402Client().register("eip155:*", new ExactEvmScheme(account));
+
+// Optional hard cap per session, checked before each payment is signed.
+let spentMicros = 0n;
+const CAP_MICROS = 200_000n; // $0.20 in USDC atomic units
+client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+  const amount = BigInt(selectedRequirements.amount);
+  if (spentMicros + amount > CAP_MICROS) return { abort: true, reason: "x402 spend cap reached" };
+  spentMicros += amount;
+});
+
+const pay = wrapFetchWithPayment(fetch, client);
 
 const server = new McpServer({ name: "x402-podcasts", version: "0.1.0" });
 
@@ -97,13 +105,17 @@ the model can read directly, for the price of one HTTP GET.
 ## Notes
 
 - **Budget the wallet, not the tool.** Fund the MCP server's key with what you're willing to
-  let the agent spend. That ceiling is the safety mechanism.
+  let the agent spend. That ceiling is the safety mechanism; the `onBeforePaymentCreation`
+  cap above is a second one. It reads `selectedRequirements.amount` before signing, because
+  an x402 v2 receipt carries no amount. A failed route (4xx/5xx) is not settled, so the cap
+  can count a little more than was actually spent.
 - **Search first, then resolve.** `search_podcasts` already includes each show's latest
   episode with its audio URL, so a second call is only needed for older episodes or full
   transcript lists.
 - **Teach the model about `source`.** The tool description above does it: a `fixture`
   response must never be reported as a real search result.
-- **Solana rail.** Swap `wrapFetchWithPayment` for a Solana x402 client if your agent's
-  wallet lives on Solana; the service accepts either and the tool code is unchanged.
+- **Solana rail.** Register `ExactSvmScheme` from `@x402/svm/exact/client` for `"solana:*"` on
+  the same `x402Client` if your agent's wallet lives on Solana; the service accepts either and
+  the tool code is unchanged.
 - **Discovery.** An agent that can read [`skill.md`](../skill.md) or `GET /.well-known/x402`
   can write this wrapper itself — that is what those files are for.

@@ -17,7 +17,7 @@ cp .env.example .env     # optional, every value has a default
 npm run dev              # http://localhost:4028
 ```
 
-Without a payment header you get the `402` challenge listing both rails:
+Without a payment header you get the `402` challenge listing both rails (in the `PAYMENT-REQUIRED` header, base64, and as the JSON body):
 
 ```bash
 curl -i 'http://localhost:4028/search?q=podcasting%202.0'
@@ -31,20 +31,20 @@ PRIVATE_KEY=0x... Q="podcasting 2.0" npm run client
 
 ## Payment requirements
 
-Both paid routes cost `$0.002` (2000 atomic USDC). An unpaid request gets `402` with `x402Version: 1`, scheme `exact`, `maxTimeoutSeconds: 60` and one `accepts` entry per rail. Read from `src/payments.ts`:
+Both paid routes cost `$0.002` (2000 atomic USDC). The service speaks x402 v2. An unpaid request gets `402` with the `PaymentRequired` object (`x402Version: 2`) in the `PAYMENT-REQUIRED` header and as the body: scheme `exact`, `maxTimeoutSeconds: 120`, one `accepts` entry per rail with CAIP-2 network ids, and the route's input and output schemas in `extensions.bazaar`. The buyer retries with `PAYMENT-SIGNATURE` and gets the facilitator's settlement in `PAYMENT-RESPONSE`. A v1 `PAYMENT-SIGNATURE` header is refused with a 402 that says to upgrade. Read from `src/payments.ts` and `src/x402.ts`:
 
 | Rail | Network (default) | Facilitator (default) | Override |
 |---|---|---|---|
-| EVM | `base-sepolia` (testnet) | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
-| Solana | `solana` (**mainnet**) | `https://facilitator.payai.network` | `SOLANA_NETWORK=devnet`, `SOLANA_FACILITATOR_URL` |
+| EVM | Base Sepolia, `eip155:84532` (testnet) | `https://x402.org/facilitator` | `NETWORK=base`, `FACILITATOR_URL` |
+| Solana | Solana Devnet, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (testnet) | the same facilitator | `SOLANA_NETWORK`, `FACILITATOR_URL` |
 
-The rails do not default alike: Base starts on testnet, Solana starts on mainnet, and only the exact value `devnet` switches it. `payTo` defaults to the x402 Suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`). The Solana fee payer is a built-in PayAI sponsor account (`SOLANA_FEE_PAYER` overrides it), so a payer needs USDC but no SOL. The paid routes are mounted after the free ones, and payment settles before the route handler runs.
+Both rails default to test networks. Solana follows `NETWORK` unless `SOLANA_NETWORK` is set: Solana Devnet next to Base Sepolia, Solana mainnet next to Base (`NETWORK=base`). One facilitator settles both rails: `https://x402.org/facilitator` on testnets, `https://facilitator.payai.network` on mainnet (free, no key); a rail the facilitator does not settle is left out of the 402 at startup. `payTo` defaults to the x402 Suite's public receive addresses (`PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS`). The Solana fee payer comes from the facilitator's `/supported` list, so a payer needs USDC but no SOL. The paid routes are mounted after the free ones. A paid request is verified, the route runs, and the payment settles only if the route answered below 400.
 
 ## API
 
 | Route | Price | What you get back |
 |---|---|---|
-| `GET /search?q=&max=` | $0.002 | Shows plus newest episode each, with a `receipt` |
+| `GET /search?q=&max=` | $0.002 | Shows plus newest episode each, with a `receipt` (rail, network, payer, amount) |
 | `GET /episode/:id` | $0.002 | One episode with audio and transcript URLs, with a `receipt` |
 | `GET /` | free | Service card: rails, data source, fixture episode ids |
 | `GET /health` | free | `{ok, uptime, source}` |
@@ -58,10 +58,10 @@ The rails do not default alike: Base starts on testnet, Solana starts on mainnet
 |---|---|---|
 | `PORT` | `4028` | Listen port |
 | `PAY_TO_ADDRESS`, `SOLANA_PAY_TO_ADDRESS` | Suite public receive addresses | Where fees are paid |
-| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`, `solana` (mainnet) | Payment networks |
-| `FACILITATOR_URL`, `SOLANA_FACILITATOR_URL`, `SOLANA_FEE_PAYER` | x402.org, PayAI, PayAI sponsor | Facilitators and fee payer |
+| `NETWORK`, `SOLANA_NETWORK` | `base-sepolia`; Solana follows `NETWORK` (Devnet) | Payment networks (v1 names or CAIP-2 ids) |
+| `FACILITATOR_URL` | x402.org on testnets, PayAI on mainnet | Facilitator for both rails |
 | `PODCAST_INDEX_KEY`, `PODCAST_INDEX_SECRET` | unset (fixtures) | Both required for live data |
-| `PUBLIC_BASE_URL` | request host | Base of the `resource` URL in the 402 |
+| `PUBLIC_BASE_URL` | request host | Base of `resource.url` in the 402 |
 
 ## FAQ
 
@@ -75,7 +75,7 @@ Only with Podcast Index credentials on the server. Without them every response i
 
 ### What does a search return, and how many upstream calls does it make?
 
-Up to `max` shows (default 5, ceiling 20), each with its newest episode. In live mode that is one `search/byterm` call plus one `episodes/byfeedid` call per show. If a per-show episode lookup fails, that show is still returned with `latestEpisode: null` and you are still charged.
+Up to `max` shows (default 5, ceiling 20), each with its newest episode. In live mode that is one `search/byterm` call plus one `episodes/byfeedid` call per show. If a per-show episode lookup fails, that show is still returned with `latestEpisode: null`; the search answered 200, so you are charged.
 
 ### Why would I want the transcript URL?
 
@@ -83,11 +83,11 @@ Feeds that publish Podcasting 2.0 transcripts expose them in `transcripts[]` (ur
 
 ### Which networks do I pay on, and which are real money?
 
-USDC on Base (`base-sepolia` by default) or Solana (`solana` mainnet by default). Set `SOLANA_NETWORK=devnet` for a safe first run. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
+USDC on Base or Solana. Both default to test networks (Base Sepolia and Solana Devnet), so an unmodified server takes test USDC only. `NETWORK=base` moves both rails to mainnet, which is real money. The default `payTo` addresses belong to the suite, not to you, so set your own before charging anyone.
 
 ### Am I charged when a request is rejected?
 
-Yes. The unpaid `402` comes first, and a paid request settles before validation, so an empty or over-long `q`, a non-numeric `max`, a non-integer episode id (`400`), an unknown episode (`404 EPISODE_NOT_FOUND`) and any upstream failure (`502`, `504`) are charged. Probing without a payment header is free, but once you attach a payment the money moves before the check, so validate `q`, `max` and the id on the client first.
+No. A paid request is verified first, then the route runs, and the payment settles only if the route answered below 400. An empty or over-long `q`, a non-numeric `max`, a non-integer episode id (`400`), an unknown episode (`404 EPISODE_NOT_FOUND`) and any upstream failure (`502`, `504`) settle nothing, and that response carries no `PAYMENT-RESPONSE`. If settlement itself fails you get a `402` instead of the result.
 
 ### Why does Podcast Index auth use SHA-1?
 
