@@ -31,7 +31,7 @@ PRIVATE_KEY=0x... Q="podcasting 2.0" npm run client
 
 ## Payment requirements
 
-Both paid routes cost `$0.002` (2000 atomic USDC). The service speaks x402 v2. An unpaid request gets `402` with the `PaymentRequired` object (`x402Version: 2`) in the `PAYMENT-REQUIRED` header and as the body: scheme `exact`, `maxTimeoutSeconds: 120`, one `accepts` entry per rail with CAIP-2 network ids, and the route's input and output schemas in `extensions.bazaar`. The buyer retries with `PAYMENT-SIGNATURE` and gets the facilitator's settlement in `PAYMENT-RESPONSE`. A v1 `PAYMENT-SIGNATURE` header is refused with a 402 that says to upgrade. Read from `src/payments.ts` and `src/x402.ts`:
+Both paid routes cost `$0.002` (2000 atomic USDC). The service speaks x402 v2. An unpaid request gets `402` with the `PaymentRequired` object (`x402Version: 2`) in the `PAYMENT-REQUIRED` header and as the body: scheme `exact`, `maxTimeoutSeconds: 120`, one `accepts` entry per rail with CAIP-2 network ids, and the route's input and output schemas in `extensions.bazaar`. The buyer retries with `PAYMENT-SIGNATURE` and gets the facilitator's settlement in `PAYMENT-RESPONSE`. A v1 `X-PAYMENT` header is refused with a 402 that says to upgrade. Read from `src/payments.ts` and `src/x402.ts`:
 
 | Rail | Network (default) | Facilitator (default) | Override |
 |---|---|---|---|

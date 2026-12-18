@@ -104,7 +104,7 @@ challenge rather than a 404 or a 400. Read the price and the contract first, dec
 This service speaks **x402 v2** (`x402Version: 2`): the challenge is in the `PAYMENT-REQUIRED`
 header, the payment goes in `PAYMENT-SIGNATURE`, the receipt comes back in
 `PAYMENT-RESPONSE`, and networks are CAIP-2 ids (`eip155:84532`,
-`solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`). A v1 client that sends `PAYMENT-SIGNATURE` gets a 402
+`solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`). A v1 client that sends `X-PAYMENT` gets a 402
 telling it to upgrade.
 
 ## 3. What you get

@@ -308,7 +308,7 @@ The body repeats the payment inline as `receipt`, written before settlement:
 |---|---|
 | `PAYMENT-SIGNATURE header is required` | first, unpaid attempt — normal |
 | `invalid PAYMENT-SIGNATURE header: …` / `PAYMENT-SIGNATURE must carry an x402 v2 PaymentPayload` | not base64, or not a valid x402 v2 payload |
-| `x402 v1 PAYMENT-SIGNATURE header is not accepted: …` | a v1 client; resend the payment in `PAYMENT-SIGNATURE` |
+| `x402 v1 X-PAYMENT header is not accepted: …` | a v1 client; resend the payment in `PAYMENT-SIGNATURE` |
 | `unsupported rail: this endpoint does not accept exact on <network> for this amount` | you signed on a rail, or for an amount, this server does not take |
 | `payment rejected: <reason>` | the facilitator's `invalidReason` — `insufficient_funds`, `payment_expired`, `invalid_exact_evm_payload_signature`, … |
 | the facilitator's `errorReason` (body also has `settlement`) | verified, the route answered, but settlement failed: you get this instead of the result |

@@ -41,7 +41,7 @@ Your client picks whichever it can sign.**
 ```
 
 - **Protocol:** x402 v2, scheme `exact` · **Asset:** USDC (6 decimals) on both rails.
-  A v1 `PAYMENT-SIGNATURE` header is refused with a 402 that says to resend in `PAYMENT-SIGNATURE`.
+  A v1 `X-PAYMENT` header is refused with a 402 that says to resend in `PAYMENT-SIGNATURE`.
 - **Invocation contract:** the challenge carries the Bazaar discovery extension
   (`extensions.bazaar`): `info.input` (how to build the request — method, query/path params)
   and `info.output` (an example of the 200 body), with JSON Schemas for both. They are elided

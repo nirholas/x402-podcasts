@@ -237,7 +237,7 @@ curl -s localhost:4028/health | jq .source     # "podcastindex-live"
 | what you sent | you get |
 |---|---|
 | no header | 402, `error: "PAYMENT-SIGNATURE header is required"` |
-| a v1 `PAYMENT-SIGNATURE` header | 402, `error: "x402 v1 PAYMENT-SIGNATURE header is not accepted: …"` |
+| a v1 `X-PAYMENT` header | 402, `error: "x402 v1 X-PAYMENT header is not accepted: …"` |
 | garbage header | 402, `error: "invalid PAYMENT-SIGNATURE header: …"` |
 | a rail we don't take | 402, `error: "unsupported rail: …"` |
 | short-paid or expired authorisation | 402, `error:` the facilitator's `invalidReason` |
